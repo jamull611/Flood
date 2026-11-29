@@ -202,7 +202,7 @@ public class TrackerNativePlugin: CAPPlugin, CAPBridgedPlugin {
 }
 
 /// Full-screen scanner. Walk the room; tap Done to finish, then Save room once the result is shown.
-final class RoomScanViewController: UIViewController, RoomCaptureViewDelegate {
+final class RoomScanViewController: UIViewController, RoomCaptureViewDelegate, RoomCaptureSessionDelegate {
     var onFinish: ((CapturedRoom?, Error?) -> Void)?
     private let arSession: ARSession
     private var titleText = ""
@@ -213,6 +213,23 @@ final class RoomScanViewController: UIViewController, RoomCaptureViewDelegate {
     private let doneButton = UIButton(type: .system)
     private let cancelButton = UIButton(type: .system)
     private let titleLabel = UILabel()
+    // guidance while scanning
+    private let guide = UILabel()
+    private let checklist = UILabel()
+    private let liveMap = LiveMapView()
+    private weak var viewDelegate: RoomCaptureSessionDelegate?
+    private var gapCount = 0
+    private var lastInstruction: RoomCaptureSession.Instruction = .normal
+    private var tipIndex = 0
+    private var tipTimer: Timer?
+    private var warnedGaps = false
+    private let tips = [
+        "Walk slowly along each wall, about 4–6 ft away.",
+        "Tilt up now and then so it sees where the walls meet the ceiling.",
+        "Point at every door and window until it's outlined.",
+        "Look into closets and behind open doors.",
+        "Finish where you started so the walls close up.",
+    ]
     private let shutterButton = UIButton(type: .system)
     private let countLabel = UILabel()
     private let flash = UIView()
@@ -260,6 +277,9 @@ final class RoomScanViewController: UIViewController, RoomCaptureViewDelegate {
         captureView = RoomCaptureView(frame: view.bounds, arSession: arSession)
         captureView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         captureView.delegate = self
+        // listen in on the scan for guidance, passing everything on to the scan view as before
+        viewDelegate = captureView.captureSession.delegate
+        captureView.captureSession.delegate = self
         view.addSubview(captureView)
 
         titleLabel.text = titleText
@@ -286,7 +306,23 @@ final class RoomScanViewController: UIViewController, RoomCaptureViewDelegate {
         flash.frame = view.bounds
         flash.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         cancelButton.addTarget(self, action: #selector(cancelTapped), for: .touchUpInside)
-        for v in [titleLabel, doneButton, cancelButton, shutterButton, countLabel] as [UIView] { v.translatesAutoresizingMaskIntoConstraints = false; view.addSubview(v) }
+        guide.textColor = .white
+        guide.font = .boldSystemFont(ofSize: 20)
+        guide.textAlignment = .center
+        guide.numberOfLines = 0
+        guide.backgroundColor = UIColor.black.withAlphaComponent(0.55)
+        guide.layer.cornerRadius = 12
+        guide.clipsToBounds = true
+        checklist.textColor = .white
+        checklist.font = .systemFont(ofSize: 15, weight: .semibold)
+        checklist.numberOfLines = 0
+        checklist.backgroundColor = UIColor.black.withAlphaComponent(0.55)
+        checklist.layer.cornerRadius = 12
+        checklist.clipsToBounds = true
+        liveMap.backgroundColor = UIColor.black.withAlphaComponent(0.55)
+        liveMap.layer.cornerRadius = 12
+        liveMap.clipsToBounds = true
+        for v in [titleLabel, doneButton, cancelButton, shutterButton, countLabel, guide, checklist, liveMap] as [UIView] { v.translatesAutoresizingMaskIntoConstraints = false; view.addSubview(v) }
         view.addSubview(flash)
         let g = view.safeAreaLayoutGuide
         NSLayoutConstraint.activate([
@@ -300,6 +336,15 @@ final class RoomScanViewController: UIViewController, RoomCaptureViewDelegate {
             shutterButton.bottomAnchor.constraint(equalTo: g.bottomAnchor, constant: -24),
             countLabel.centerXAnchor.constraint(equalTo: g.centerXAnchor),
             countLabel.bottomAnchor.constraint(equalTo: shutterButton.topAnchor, constant: -8),
+            guide.topAnchor.constraint(equalTo: doneButton.bottomAnchor, constant: 12),
+            guide.centerXAnchor.constraint(equalTo: g.centerXAnchor),
+            guide.widthAnchor.constraint(lessThanOrEqualTo: g.widthAnchor, multiplier: 0.75),
+            liveMap.topAnchor.constraint(equalTo: guide.bottomAnchor, constant: 12),
+            liveMap.trailingAnchor.constraint(equalTo: g.trailingAnchor, constant: -16),
+            liveMap.widthAnchor.constraint(equalToConstant: 230), liveMap.heightAnchor.constraint(equalToConstant: 230),
+            checklist.leadingAnchor.constraint(equalTo: g.leadingAnchor, constant: 16),
+            checklist.bottomAnchor.constraint(equalTo: g.bottomAnchor, constant: -24),
+            checklist.widthAnchor.constraint(lessThanOrEqualToConstant: 300),
         ])
     }
 
@@ -325,6 +370,11 @@ final class RoomScanViewController: UIViewController, RoomCaptureViewDelegate {
             autoTimer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in self?.autoShot() }
         }
         if record { startRecording() }
+        gapCount = 0; warnedGaps = false; lastInstruction = .normal; tipIndex = 0
+        liveMap.clear(); updateGuide(); updateChecklist(walls: 0, doors: 0, windows: 0, openings: 0, items: 0, floor: false)
+        guide.isHidden = false; checklist.isHidden = false; liveMap.isHidden = false
+        tipTimer?.invalidate()
+        tipTimer = Timer.scheduledTimer(withTimeInterval: 7, repeats: true) { [weak self] _ in guard let self = self else { return }; self.tipIndex += 1; self.updateGuide() }
     }
 
     override func viewWillDisappear(_ animated: Bool) {
@@ -333,8 +383,20 @@ final class RoomScanViewController: UIViewController, RoomCaptureViewDelegate {
     }
 
     @objc private func doneTapped() {
+        if scanning && gapCount > 0 && !warnedGaps {
+            warnedGaps = true
+            let a = UIAlertController(title: "\(gapCount) gap\(gapCount == 1 ? "" : "s") in the walls",
+                                      message: "The orange marks on the map are walls it hasn't found yet. Point the iPad at those spots, or finish anyway and fix them on the sketch.",
+                                      preferredStyle: .alert)
+            a.addAction(UIAlertAction(title: "Keep scanning", style: .cancel))
+            a.addAction(UIAlertAction(title: "Finish anyway", style: .default) { _ in self.doneTapped() })
+            present(a, animated: true)
+            return
+        }
         if scanning {
             scanning = false
+            tipTimer?.invalidate()
+            guide.isHidden = true; checklist.isHidden = true
             autoTimer?.invalidate()
             shutterButton.isHidden = true
             // Keep the AR session running so the next room lines up with this one.
@@ -348,6 +410,7 @@ final class RoomScanViewController: UIViewController, RoomCaptureViewDelegate {
 
     @objc private func cancelTapped() {
         autoTimer?.invalidate()
+        tipTimer?.invalidate()
         if scanning { scanning = false; captureView.captureSession.stop(pauseARSession: false) }
         finish(nil, nil)
     }
@@ -449,6 +512,54 @@ final class RoomScanViewController: UIViewController, RoomCaptureViewDelegate {
                 }
             }
         }
+    }
+
+    // MARK: guidance (RoomCaptureSessionDelegate; every call is passed on to the scan view)
+
+    func captureSession(_ session: RoomCaptureSession, didUpdate room: CapturedRoom) {
+        viewDelegate?.captureSession(session, didUpdate: room)
+        let walls = room.walls.map { RoomExport.segment($0) }, doors = room.doors.map { RoomExport.segment($0) }
+        let windows = room.windows.map { RoomExport.segment($0) }, openings = room.openings.map { RoomExport.segment($0) }
+        let floors: [[[Double]]] = room.floors.map { f in f.polygonCorners.map { RoomExport.xz(f.transform, $0) } }
+        let gaps = GapFinder.gaps(floor: floors.max(by: { $0.count < $1.count }) ?? [], segs: walls + doors + windows + openings)
+        DispatchQueue.main.async {
+            self.gapCount = gaps.count
+            self.liveMap.update(walls: walls, doors: doors, windows: windows, openings: openings, gaps: gaps)
+            self.updateChecklist(walls: walls.count, doors: doors.count, windows: windows.count, openings: openings.count, items: room.objects.count, floor: !floors.isEmpty)
+        }
+    }
+    func captureSession(_ session: RoomCaptureSession, didAdd room: CapturedRoom) { viewDelegate?.captureSession(session, didAdd: room) }
+    func captureSession(_ session: RoomCaptureSession, didChange room: CapturedRoom) { viewDelegate?.captureSession(session, didChange: room) }
+    func captureSession(_ session: RoomCaptureSession, didRemove room: CapturedRoom) { viewDelegate?.captureSession(session, didRemove: room) }
+    func captureSession(_ session: RoomCaptureSession, didStartWith configuration: RoomCaptureSession.Configuration) { viewDelegate?.captureSession(session, didStartWith: configuration) }
+    func captureSession(_ session: RoomCaptureSession, didEndWith data: CapturedRoomData, error: Error?) { viewDelegate?.captureSession(session, didEndWith: data, error: error) }
+    func captureSession(_ session: RoomCaptureSession, didProvide instruction: RoomCaptureSession.Instruction) {
+        viewDelegate?.captureSession(session, didProvide: instruction)
+        DispatchQueue.main.async { self.lastInstruction = instruction; self.updateGuide() }
+    }
+
+    private func updateGuide() {
+        let text: String
+        switch lastInstruction {
+        case .moveCloseToWall: text = "Move closer to the wall"
+        case .moveAwayFromWall: text = "Step back from the wall"
+        case .slowDown: text = "Slow down"
+        case .turnOnLight: text = "Turn on more lights"
+        case .lowTexture: text = "Aim at a spot with more detail (edges, trim, furniture)"
+        default: text = gapCount > 0 ? "Point at the orange gaps on the map to finish those walls" : tips[tipIndex % tips.count]
+        }
+        guide.text = "  \(text)  "
+    }
+
+    private func updateChecklist(walls: Int, doors: Int, windows: Int, openings: Int, items: Int, floor: Bool) {
+        let closed = walls >= 3 && gapCount == 0
+        checklist.text = [
+            "  \(closed ? "✅" : "⬜️") Walls: \(walls)\(walls >= 3 ? (closed ? ", closed all the way around" : ", \(gapCount) gap\(gapCount == 1 ? "" : "s") (orange)") : "")  ",
+            "  \(floor ? "✅" : "⬜️") Floor  ",
+            "  🚪 Doors \(doors)   🪟 Windows \(windows)   Openings \(openings)  ",
+            "  🛋 Items \(items)  ",
+        ].joined(separator: "\n")
+        updateGuide()
     }
 
     // RoomCaptureViewDelegate
@@ -734,6 +845,70 @@ final class MiniPlanView: UIView {
             let q = UIBezierPath(); q.move(to: P(a)); q.addLine(to: P(b)); q.lineWidth = 5
             (kind == "door" ? UIColor.systemOrange : kind == "window" ? UIColor.systemBlue : UIColor.systemGray).setStroke(); q.stroke()
         }
+    }
+}
+
+/// Stretches of the floor's edge with no wall, door, window or opening along them (same rule as the sketch).
+enum GapFinder {
+    static func dist(_ p: [Double], _ a: [Double], _ b: [Double]) -> Double {
+        let dx = b[0] - a[0], dy = b[1] - a[1], L2 = max(dx * dx + dy * dy, 1e-9)
+        let t = max(0, min(1, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / L2))
+        return hypot(a[0] + dx * t - p[0], a[1] + dy * t - p[1])
+    }
+    static func gaps(floor: [[Double]], segs: [[String: Any]]) -> [([Double], [Double])] {
+        guard floor.count >= 3 else { return [] }
+        let lines: [([Double], [Double])] = segs.compactMap { s in
+            guard let a = s["a"] as? [Double], let b = s["b"] as? [Double] else { return nil }; return (a, b) }
+        var out: [([Double], [Double])] = []
+        for i in 0..<floor.count {
+            let a = floor[i], b = floor[(i + 1) % floor.count], L = hypot(b[0] - a[0], b[1] - a[1]), n = max(2, Int((L / 0.1).rounded(.up)))
+            var run: ([Double], [Double])?
+            for k in 0...n {
+                let f = Double(k) / Double(n), p = [a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f]
+                let covered = lines.contains { dist(p, $0.0, $0.1) < 0.15 }
+                if !covered { if run == nil { run = (p, p) } else { run!.1 = p } }
+                if covered || k == n, let r = run {
+                    if hypot(r.1[0] - r.0[0], r.1[1] - r.0[1]) >= 0.3 { out.append(r) }
+                    run = nil
+                }
+            }
+        }
+        return out
+    }
+}
+
+/// The live top-down map on the scan screen: walls white, doors orange, windows blue, gaps dashed orange.
+final class LiveMapView: UIView {
+    private var walls: [[String: Any]] = [], doors: [[String: Any]] = [], windows: [[String: Any]] = [], openings: [[String: Any]] = []
+    private var gaps: [([Double], [Double])] = []
+    func clear() { walls = []; doors = []; windows = []; openings = []; gaps = []; setNeedsDisplay() }
+    func update(walls: [[String: Any]], doors: [[String: Any]], windows: [[String: Any]], openings: [[String: Any]], gaps: [([Double], [Double])]) {
+        self.walls = walls; self.doors = doors; self.windows = windows; self.openings = openings; self.gaps = gaps; setNeedsDisplay()
+    }
+    private func ends(_ s: [String: Any]) -> ([Double], [Double])? { guard let a = s["a"] as? [Double], let b = s["b"] as? [Double] else { return nil }; return (a, b) }
+    override func draw(_ rect: CGRect) {
+        let segs = walls.compactMap(ends)
+        guard !segs.isEmpty else {
+            ("Walls appear here as they're found" as NSString).draw(in: rect.insetBy(dx: 14, dy: rect.height / 2 - 20), withAttributes: [.foregroundColor: UIColor.white.withAlphaComponent(0.75), .font: UIFont.systemFont(ofSize: 14)])
+            return
+        }
+        let pts = segs.flatMap { [$0.0, $0.1] } + gaps.flatMap { [$0.0, $0.1] }
+        let xs = pts.map { $0[0] }, ys = pts.map { $0[1] }
+        let w = max(xs.max()! - xs.min()!, 1), h = max(ys.max()! - ys.min()!, 1), k = Double(min(rect.width, rect.height) - 28) / max(w, h)
+        let ox = Double(rect.midX) - (xs.min()! + w / 2) * k, oy = Double(rect.midY) - (ys.min()! + h / 2) * k
+        let P = { (p: [Double]) in CGPoint(x: p[0] * k + ox, y: p[1] * k + oy) }
+        func stroke(_ list: [([Double], [Double])], _ color: UIColor, _ width: CGFloat, dash: Bool = false) {
+            for (a, b) in list {
+                let path = UIBezierPath(); path.move(to: P(a)); path.addLine(to: P(b)); path.lineWidth = width
+                if dash { path.setLineDash([5, 4], count: 2, phase: 0) }
+                color.setStroke(); path.stroke()
+            }
+        }
+        stroke(segs, .white, 4)
+        stroke(openings.compactMap(ends), .systemGray, 5)
+        stroke(doors.compactMap(ends), .systemOrange, 6)
+        stroke(windows.compactMap(ends), .systemBlue, 5)
+        stroke(gaps, .systemOrange, 3, dash: true)
     }
 }
 
