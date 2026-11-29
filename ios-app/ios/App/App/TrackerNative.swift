@@ -61,6 +61,7 @@ public class TrackerNativePlugin: CAPPlugin, CAPBridgedPlugin {
             "platform": "ios",
             "roomScan": RoomCaptureSession.isSupported,
             "pickWalls": ARWorldTrackingConfiguration.isSupported,
+            "build": Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "",
             "roomsThisSession": rooms.count,
             "model": UIDevice.current.model,
             "system": UIDevice.current.systemVersion,

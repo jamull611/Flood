@@ -2628,8 +2628,11 @@ $('#textCopy').addEventListener('click', async () => {
 // ---------- settings ----------
 ['sheetFirm', 'sheetAddress'].forEach(id => $('#' + id).addEventListener('input', e => { S()[id] = e.target.value; clearTimeout(renderSettings.t); renderSettings.t = setTimeout(save, 600); }));
 // Version: bump together with CACHE in sw.js on every release.
-const APP_VERSION = 37;
+const APP_VERSION = 38;
 $('#appVersion').textContent = APP_VERSION;
+// In the iPad app, also show the app's build number (from TestFlight).
+(() => { const C = window.Capacitor; if (C && C.isNativePlatform && C.isNativePlatform() && C.getPlatform && C.getPlatform() === 'ios' && C.nativePromise)
+  C.nativePromise('TrackerNative', 'info', {}).then(i => { $('#appVersion').textContent = `${APP_VERSION} · iPad app build ${i.build || 'before 10 (update in TestFlight)'}`; }).catch(() => { }); })();
 $('#photoStyle').addEventListener('input', e => { S().photoStyle = e.target.value; clearTimeout(renderSettings.t); renderSettings.t = setTimeout(save, 600); });
 function renderSettings() {
   const s = S();
@@ -4857,7 +4860,7 @@ window.TRACKER_CONFIG = {
       ? `<div class="box" style="margin-bottom:10px"><div class="row" style="margin:0;gap:8px;flex-wrap:wrap;align-items:center">
           <label class="small">Level <select id="skLevel">${[...new Set([...LEVELS, ...list.map(r => r.level)])].map(l => `<option ${l === lastLevel() ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select></label>
           <button type="button" class="btn primary" id="skScan" ${scanning ? 'disabled' : ''}>＋ Scan a room</button>
-          <button type="button" class="btn" id="skPick" ${scanning || !canPick ? 'disabled' : ''} title="${canPick ? '' : 'Update the app from TestFlight to use this'}">✋ Pick walls</button></div>
+          <button type="button" class="btn" id="skPick" ${scanning ? 'disabled' : ''}>✋ Pick walls</button></div>
           <div class="row" style="margin:8px 0 0;gap:14px;flex-wrap:wrap">
             <label class="small"><input type="checkbox" id="skAutoPh" ${opt('autoPhotos') ? 'checked' : ''}> 📷 Take photos automatically while scanning</label>
             <label class="small"><input type="checkbox" id="skRec" ${opt('record') ? 'checked' : ''}> 🎥 Record a video of the scan (saved to the Photos app)</label></div>
@@ -4972,6 +4975,7 @@ window.TRACKER_CONFIG = {
   // ✋ Pick walls: the room is measured from the walls you point at, already straight and square.
   async function pick() {
     const c = claim(); if (!c || scanning) return;
+    if (!canPick) { status('<span class="stale-warn">✋ Pick walls needs the newer iPad app. Open the <b>TestFlight</b> app, tap <b>Update</b> next to Claim Tracker (build 8 or later), then open Claim Tracker again.</span>'); return; }
     const level = $('#skLevel').value; try { localStorage.setItem('adjusterClaimTracker.scanLevel', level); } catch { }
     scanning = true; render(); status('Picking walls…');
     try {
