@@ -1962,6 +1962,22 @@ async function planMove(id, toDate, toIdx) {
   const c = claimById(id);
   if (toDate === 'hold') toast(`${esc((c && c.insured) || 'Claim')} put on hold. It stays unscheduled when you apply.`);
 }
+// "Another date…": a small window with a real date box (opening a picker from code doesn't work on iPad)
+function askDate(id) {
+  let dlg = $('#mvDateDlg');
+  if (!dlg) {
+    document.body.insertAdjacentHTML('beforeend', `<dialog id="mvDateDlg" class="sheet small-sheet"><form method="dialog" style="padding:16px;display:flex;flex-direction:column;gap:12px">
+      <b id="mvDateWho">Move to another date</b>
+      <input type="date" id="mvDateIn" style="font-size:18px;padding:8px">
+      <div style="display:flex;gap:8px;justify-content:flex-end"><button class="btn" value="cancel">Cancel</button><button class="btn primary" value="ok" id="mvDateOk">Move</button></div></form></dialog>`);
+    dlg = $('#mvDateDlg');
+  }
+  const c = claimById(id), inp = $('#mvDateIn');
+  $('#mvDateWho').textContent = `Move ${(c && c.insured) || 'this claim'} to:`;
+  inp.min = todayISO(); inp.value = addDays(todayISO(), 1);
+  dlg.onclose = () => { if (dlg.returnValue === 'ok' && /^\d{4}-\d{2}-\d{2}$/.test(inp.value)) planMove(id, inp.value); };
+  dlg.returnValue = ''; dlg.showModal();
+}
 // drag ⠿ to reorder or move between days (finger, Pencil or mouse)
 (() => {
   let dg = null;
@@ -1999,12 +2015,7 @@ async function planMove(id, toDate, toIdx) {
     const id = sel.dataset.mv, v = sel.value; sel.value = '';
     if (!v) return;
     if (v !== 'other') return planMove(id, v);
-    const pick = document.createElement('input'); pick.type = 'date'; pick.min = todayISO();
-    Object.assign(pick.style, { position: 'fixed', left: '50%', top: '40%', opacity: 0.01 });
-    document.body.appendChild(pick);
-    pick.addEventListener('change', () => { if (pick.value) planMove(id, pick.value); pick.remove(); });
-    pick.addEventListener('blur', () => setTimeout(() => pick.remove(), 500));
-    try { pick.showPicker(); } catch { pick.remove(); const v2 = prompt('Move to which date? (YYYY-MM-DD)', addDays(todayISO(), 1)); if (v2 && /^\d{4}-\d{2}-\d{2}$/.test(v2)) planMove(id, v2); }
+    askDate(id);
   });
   $('#planDays').addEventListener('click', async e => {
     const b = e.target.closest('[data-best]'); if (!b) return;
@@ -2762,7 +2773,7 @@ $('#textCopy').addEventListener('click', async () => {
 // ---------- settings ----------
 ['sheetFirm', 'sheetAddress'].forEach(id => $('#' + id).addEventListener('input', e => { S()[id] = e.target.value; clearTimeout(renderSettings.t); renderSettings.t = setTimeout(save, 600); }));
 // Version: bump together with CACHE in sw.js on every release.
-const APP_VERSION = 44;
+const APP_VERSION = 45;
 $('#appVersion').textContent = APP_VERSION;
 // Check for update: fetch the newest page past any saved copy (the web host lets devices reuse a page for
 // up to 10 minutes), then reload if it's newer.
