@@ -2628,7 +2628,7 @@ $('#textCopy').addEventListener('click', async () => {
 // ---------- settings ----------
 ['sheetFirm', 'sheetAddress'].forEach(id => $('#' + id).addEventListener('input', e => { S()[id] = e.target.value; clearTimeout(renderSettings.t); renderSettings.t = setTimeout(save, 600); }));
 // Version: bump together with CACHE in sw.js on every release.
-const APP_VERSION = 38;
+const APP_VERSION = 39;
 $('#appVersion').textContent = APP_VERSION;
 // In the iPad app, also show the app's build number (from TestFlight).
 (() => { const C = window.Capacitor; if (C && C.isNativePlatform && C.isNativePlatform() && C.getPlatform && C.getPlatform() === 'ios' && C.nativePromise)
@@ -4781,16 +4781,23 @@ window.TRACKER_CONFIG = {
     lay.items.forEach(t => {
       const pts = t.outline.length >= 3 ? t.outline : t.walls.flatMap(w => [w.a, w.b]); if (!pts.length) return;
       const c = centroid(pts.length >= 3 ? pts : hull(pts));
+      // narrow rooms (hallways, closets): wall lengths go outside the walls so they don't cover the room name
+      const bx = bbox(pts), narrow = Math.min(bx.x1 - bx.x0, bx.y1 - bx.y0) < 2.2;
       t.walls.forEach(w => {
         if (w.w < 0.6 && !(edit && t.r.id === sel)) return;
         const mx = (w.a[0] + w.b[0]) / 2, my = (w.a[1] + w.b[1]) / 2, dx = w.b[0] - w.a[0], dy = w.b[1] - w.a[1], L = Math.hypot(dx, dy) || 1;
-        let nx = -dy / L, ny = dx / L; if ((c[0] - mx) * nx + (c[1] - my) * ny < 0) { nx = -nx; ny = -ny; }
+        let nx = -dy / L, ny = dx / L; if (((c[0] - mx) * nx + (c[1] - my) * ny < 0) !== (narrow && w.w > 1.2)) { nx = -nx; ny = -ny; }
         let ang = Math.atan2(dy, dx) * 180 / Math.PI; if (ang > 90) ang -= 180; if (ang < -90) ang += 180;
         const ed = edit && t.r.id === sel;
         S.push({ id: t.r.id, k: 'text', at: [mx + nx * 0.3, my + ny * 0.3], text: ftIn(w.w), size: ed ? 0.26 : 0.22, color: ed ? '#b45309' : '#4b5563', bold: ed, rot: ang, tag: ed ? 'len-' + t.walls.indexOf(w) : undefined });
       });
-      S.push({ id: t.r.id, k: 'text', at: [c[0], c[1] - 0.12], text: t.r.name || 'Room', size: 0.32, color: '#111827', bold: true });
-      S.push({ id: t.r.id, k: 'text', at: [c[0], c[1] + 0.3], text: `${n0(metrics(t.r).floor)} SF`, size: 0.24, color: '#4b5563' });
+      const nm = t.r.name || 'Room', wide = Math.max(bx.x1 - bx.x0, bx.y1 - bx.y0), across = Math.min(bx.x1 - bx.x0, bx.y1 - bx.y0);
+      const fs = Math.max(0.16, Math.min(0.32, wide * 0.8 / (nm.length * 0.6), across * 0.35));
+      if (narrow && across < 1.4) S.push({ id: t.r.id, k: 'text', at: c, text: `${nm} · ${n0(metrics(t.r).floor)} SF`, size: Math.max(0.14, Math.min(fs, wide * 0.8 / ((nm.length + 8) * 0.6))), color: '#111827', bold: true, rot: bx.y1 - bx.y0 > bx.x1 - bx.x0 ? -90 : 0 });
+      else {
+        S.push({ id: t.r.id, k: 'text', at: [c[0], c[1] - fs * 0.4], text: nm, size: fs, color: '#111827', bold: true });
+        S.push({ id: t.r.id, k: 'text', at: [c[0], c[1] + fs * 0.9], text: `${n0(metrics(t.r).floor)} SF`, size: fs * 0.75, color: '#4b5563' });
+      }
       if (edit && t.r.id === sel) t.outline.forEach((p, i) => S.push({ id: t.r.id, k: 'circle', at: p, rad: 0.17, fill: '#f59e0b', tag: 'corner-' + i }));
       if (edit && t.r.id === sel && wallStart) S.push({ id: t.r.id, k: 'circle', at: wallStart, rad: 0.14, fill: '#16a34a' });
     });
@@ -4821,18 +4828,20 @@ window.TRACKER_CONFIG = {
   // ---------- dialog ----------
   document.head.insertAdjacentHTML('beforeend', `<style>
 #sketchDlg .sk-actions { display:flex; flex-wrap:wrap; gap:8px; margin-bottom:10px; }
-#sketchDlg .sk-room { display:grid; grid-template-columns: 1fr 130px auto; gap:6px; align-items:center; padding:8px 0; border-top:1px solid var(--line, #e5e7eb); }
+#sketchDlg .sk-room { display:grid; grid-template-columns: 1fr 130px auto; gap:6px; align-items:center; padding:8px 0; border-top:1px solid var(--cp-border); }
 #sketchDlg .sk-room input, #sketchDlg .sk-room select { width:100%; box-sizing:border-box; min-width:0; }
 #sketchDlg .sk-m { grid-column: 1 / -1; }
-#sketchDlg .sk-plan { width:100%; height:auto; max-height:70vh; background:#fff; border:1px solid var(--line, #e5e7eb); border-radius:8px; }
+#sketchDlg .sk-plan { width:100%; height:auto; max-height:70vh; background:#fff; border:1px solid var(--cp-border); border-radius:8px; }
 #sketchDlg table { border-collapse:collapse; width:100%; font-size:13px; }
-#sketchDlg th, #sketchDlg td { padding:4px 6px; border-bottom:1px solid var(--line, #e5e7eb); text-align:right; white-space:nowrap; }
+#sketchDlg th, #sketchDlg td { padding:4px 6px; border-bottom:1px solid var(--cp-border); text-align:right; white-space:nowrap; }
 #sketchDlg th:first-child, #sketchDlg td:first-child { text-align:left; white-space:normal; }
 #sketchDlg .sk-tablewrap { overflow-x:auto; }
 #sketchDlg.arranging .sk-plan, #sketchDlg.editing .sk-plan { touch-action:none; cursor:move; outline:2px dashed #f59e0b; }
 #sketchDlg.editing .sk-plan { cursor:pointer; }
 #sketchDlg .sk-water input { width:64px; }
-#sketchDlg .sk-tools { position:sticky; top:0; z-index:2; background:var(--card, #fff); padding:8px 0; display:flex; flex-wrap:wrap; gap:6px; align-items:center; }
+#sketchDlg .sk-tools { position:sticky; top:0; z-index:2; background:var(--cp-bg-elevated); color:var(--cp-text); border:1px solid var(--cp-border); border-radius:10px; padding:10px; margin-bottom:8px; display:flex; flex-wrap:wrap; gap:8px; align-items:center; box-shadow:0 4px 12px rgba(0,0,0,.15); }
+#sketchDlg .sk-tools .small { font-size:14px; color:var(--cp-text); }
+#sketchDlg .ct-below, #contentsDlg .ct-below { color:var(--cp-warning); }
 </style>`);
   document.body.insertAdjacentHTML('beforeend', `
 <dialog id="sketchDlg" class="sheet">
@@ -4895,7 +4904,7 @@ window.TRACKER_CONFIG = {
       const tot = rs.reduce((a, r) => { const m = metrics(r); a.floor += m.floor; a.walls += m.walls; a.perim += m.perim; return a; }, { floor: 0, walls: 0, perim: 0 });
       const wl = ((c.sketch.water || {})[lvl]) || '';
       return `<div class="row" style="margin:14px 0 6px;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px"><h4 style="margin:0">${esc(lvl)} <span class="count">${rs.length} room${rs.length === 1 ? '' : 's'} · ${n0(tot.floor)} SF</span></h4>
-        ${rs.some(r => !r.edit && layout([r]).items.some(t => gaps(t).length)) ? '<span class="small" style="color:#c2410c">Orange dashes: no wall found. Tap ✏️ Edit rooms, then the room, to close them.</span>' : ''}
+        ${rs.some(r => !r.edit && layout([r]).items.some(t => gaps(t).length)) ? '<span class="small" style="color:var(--cp-warning)">Orange dashes: no wall found. Tap ✏️ Edit rooms, then the room, to close them.</span>' : ''}
         <label class="small sk-water">Interior water line <input data-water="${esc(lvl)}" value="${esc(String(wl))}" inputmode="decimal" placeholder="in."> in.</label></div>
         ${svg(layout(rs), lvl, arrange || editing ? selId : null, null, editing, arrange && joining ? (joinFirst || {}) : null)}
         <div class="sk-tablewrap"><table><thead><tr><th>Room</th><th>Floor SF</th><th>Wall SF</th><th>Ceiling SF</th><th>Floor perimeter LF</th><th>Ceiling height</th><th>Doors</th><th>Windows</th></tr></thead><tbody>
@@ -5428,8 +5437,8 @@ window.TRACKER_CONFIG = {
   // ---------- Contents list (claim.contents): from the scan plus anything you add ----------
   document.head.insertAdjacentHTML('beforeend', `<style>
 #contentsDlg table { border-collapse:collapse; width:100%; font-size:14px; }
-#contentsDlg th, #contentsDlg td { padding:4px; border-bottom:1px solid var(--line, #e5e7eb); vertical-align:middle; }
-#contentsDlg th { text-align:left; font-size:12px; color:var(--muted, #6b7280); }
+#contentsDlg th, #contentsDlg td { padding:4px; border-bottom:1px solid var(--cp-border); vertical-align:middle; }
+#contentsDlg th { text-align:left; font-size:12px; color:var(--cp-text-muted); }
 #contentsDlg td input[type=text], #contentsDlg td select { width:100%; box-sizing:border-box; min-width:0; }
 #contentsDlg td select { min-width:104px; }
 #contentsDlg td input[data-cf=item] { min-width:140px; }
