@@ -2775,7 +2775,7 @@ $('#textCopy').addEventListener('click', async () => {
 // ---------- settings ----------
 ['sheetFirm', 'sheetAddress'].forEach(id => $('#' + id).addEventListener('input', e => { S()[id] = e.target.value; clearTimeout(renderSettings.t); renderSettings.t = setTimeout(save, 600); }));
 // Version: bump together with CACHE in sw.js on every release.
-const APP_VERSION = 46;
+const APP_VERSION = 47;
 $('#appVersion').textContent = APP_VERSION;
 // Check for update: fetch the newest page past any saved copy (the web host lets devices reuse a page for
 // up to 10 minutes), then reload if it's newer.
@@ -3290,9 +3290,11 @@ window.TRACKER_CONFIG = {
       <div class="row"><span id="csWho"></span></div>
       <div class="row">
         <button class="btn primary" id="csNow">Sync now</button>
+        <button class="btn" id="csCheck" title="Re-read everything from the cloud and compare">Check sync</button>
         <button class="btn" id="csPw">Change password</button>
         <button class="btn" id="csOutBtn">Sign out</button>
       </div>
+      <div id="csCheckOut" class="small" style="margin:6px 0;padding:8px 10px;border:1px solid var(--cp-border);border-radius:8px" hidden></div>
       <details id="csRecover" style="margin-top:6px">
         <summary class="small" style="cursor:pointer">Recover deleted claims or an earlier version</summary>
         <div class="row" style="margin-top:8px">
@@ -3352,6 +3354,7 @@ window.TRACKER_CONFIG = {
     });
     $('#csPass').addEventListener('keydown', e => { if (e.key === 'Enter') $('#csIn').click(); });
     $('#csNow').addEventListener('click', () => syncNow(true));
+    $('#csCheck').addEventListener('click', checkSync);
     $('#csPw').addEventListener('click', () => showPwBox(true));
     $('#csPwCancel').addEventListener('click', () => showPwBox(false));
     $('#csPwSave').addEventListener('click', async () => {
@@ -3608,6 +3611,46 @@ window.TRACKER_CONFIG = {
     snapNote = '';
     meta.snapshotDay = today; saveMeta();
     await sb.from('snapshots').delete().lt('day', dayISO(new Date(Date.now() - KEEP_DAYS * 864e5)));
+  }
+
+  // Check sync: re-read every claim and the settings from the cloud (not just changes since the last sync),
+  // then report how this device compares with the cloud.
+  async function checkSync() {
+    if (!user || !meta) return;
+    const b = $('#csCheck'); b.disabled = true; b.textContent = 'Checking…';
+    try {
+      meta.cursor = null; meta.settingsCursor = null; saveMeta();
+      await syncNow(false);
+      if (lastError) throw new Error(lastError);
+      const rows = [];
+      for (let from = 0; ; from += PAGE) {
+        const { data, error } = await sb.from('claims').select('id,data,deleted').range(from, from + PAGE - 1);
+        if (error) throw error;
+        rows.push(...data); if (data.length < PAGE) break;
+      }
+      const cloud = rows.filter(r => !r.deleted && r.data);
+      const local = new Map(state.claims.map(c => [c.id, c]));
+      let differ = 0, missingHere = 0, dates = 0;
+      for (const r of cloud) {
+        const c = local.get(r.id);
+        if (!c) { missingHere++; continue; }
+        if (claimHash(c) !== claimHash(normalizeClaim(copy(r.data)))) differ++;
+        if (r.data.inspectDate && r.data.inspectDate >= todayISO()) dates++;
+      }
+      const onlyHere = state.claims.filter(c => !cloud.some(r => r.id === c.id)).length;
+      const { data: st } = await sb.from('tracker_settings').select('server_at,last_plan').maybeSingle();
+      const planCloud = st && st.last_plan ? `${st.last_plan.days.length} day${st.last_plan.days.length === 1 ? '' : 's'}, built ${new Date(st.last_plan.built).toLocaleString()}` : 'none';
+      const planHere = state.lastPlan ? `${state.lastPlan.days.length} day${state.lastPlan.days.length === 1 ? '' : 's'}, built ${new Date(state.lastPlan.built).toLocaleString()}` : 'none';
+      const okAll = !differ && !missingHere && !onlyHere && planCloud === planHere;
+      const msg = `${okAll ? '✓ This device matches the cloud.' : '⚠ This device doesn\'t fully match the cloud yet.'}<br>
+        Signed in as <b>${esc(user.email || '')}</b><br>
+        Claims: ${cloud.length} in the cloud, ${state.claims.length} on this device${missingHere ? `, ${missingHere} not here yet` : ''}${onlyHere ? `, ${onlyHere} only here` : ''}${differ ? `, ${differ} different` : ''}<br>
+        Upcoming inspection dates in the cloud: ${dates}<br>
+        Route plan: cloud ${esc(planCloud)}; this device ${esc(planHere)}`;
+      $('#csCheckOut').innerHTML = msg; $('#csCheckOut').hidden = false;
+    } catch (e) {
+      $('#csCheckOut').innerHTML = '<span class="stale-warn">Check failed: ' + esc((e && e.message) || String(e)) + '</span>'; $('#csCheckOut').hidden = false;
+    } finally { b.disabled = false; b.textContent = 'Check sync'; }
   }
 
   async function syncNow(manual) {
