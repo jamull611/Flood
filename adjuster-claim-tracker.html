@@ -592,6 +592,7 @@ h4 { margin: 16px 0 8px; font-size: 14px; display: flex; align-items: center; ga
       <div class="panel" id="versionPanel">
         <h2>About</h2>
         <p class="muted small" style="margin:0">Claim Tracker version <b id="appVersion"></b>. If something acts up, include this number when you report it.</p>
+        <button type="button" class="btn small" id="checkUpdate" style="margin-top:8px">↻ Check for update</button>
       </div>
 
       <div class="panel">
@@ -2628,8 +2629,22 @@ $('#textCopy').addEventListener('click', async () => {
 // ---------- settings ----------
 ['sheetFirm', 'sheetAddress'].forEach(id => $('#' + id).addEventListener('input', e => { S()[id] = e.target.value; clearTimeout(renderSettings.t); renderSettings.t = setTimeout(save, 600); }));
 // Version: bump together with CACHE in sw.js on every release.
-const APP_VERSION = 40;
+const APP_VERSION = 41;
 $('#appVersion').textContent = APP_VERSION;
+// Check for update: fetch the newest page past any saved copy (the web host lets devices reuse a page for
+// up to 10 minutes), then reload if it's newer.
+$('#checkUpdate').addEventListener('click', async () => {
+  const b = $('#checkUpdate'); b.disabled = true; b.textContent = 'Checking…';
+  try {
+    const url = location.href.split('#')[0];
+    const html = await (await fetch(url, { cache: 'reload' })).text();
+    const m = html.match(/const APP_VERSION = (\d+);/), latest = m ? +m[1] : 0;
+    if (latest > APP_VERSION) {
+      try { const reg = navigator.serviceWorker && await navigator.serviceWorker.getRegistration(); if (reg) await reg.update(); } catch { }
+      toast(`Updating to version ${latest}…`); setTimeout(() => location.reload(), 600);
+    } else { toast(`You're on the latest version (${APP_VERSION}).`); b.disabled = false; b.textContent = '↻ Check for update'; }
+  } catch (e) { toast('Couldn\'t check right now. Are you online?'); b.disabled = false; b.textContent = '↻ Check for update'; }
+});
 // In the iPad app, also show the app's build number (from TestFlight).
 (() => { const C = window.Capacitor; if (C && C.isNativePlatform && C.isNativePlatform() && C.getPlatform && C.getPlatform() === 'ios' && C.nativePromise)
   C.nativePromise('TrackerNative', 'info', {}).then(i => { $('#appVersion').textContent = `${APP_VERSION} · iPad app build ${i.build || 'before 10 (update in TestFlight)'}`; }).catch(() => { }); })();
@@ -4728,6 +4743,14 @@ window.TRACKER_CONFIG = {
       }
       if (auto.length) accX += b.x1 - b.x0 + 1.5;
     }
+    // furniture and fixtures within about 12° of square with the page are drawn exactly square (the scanner
+    // gives each piece its own slightly-off angle); pieces really set at an angle keep it
+    items.forEach(t => t.objects.forEach(o => {
+      if (!o.corners || o.corners.length < 2) return;
+      const [a, b] = o.corners, ang = Math.atan2(b[1] - a[1], b[0] - a[0]), off = ang - Math.round(ang / (Math.PI / 2)) * (Math.PI / 2);
+      if (Math.abs(off) > 12 * Math.PI / 180 || Math.abs(off) < 1e-6) return;
+      const c = centroid(o.corners); o.corners = o.corners.map(p => rot(p, c, -off));
+    }));
     items.forEach(t => { t.box = bbox(ptsOf(t)); });
     const B = bbox(items.flatMap(ptsOf));
     return { items, x0: B.x0, y0: B.y0, W: Math.max(B.x1 - B.x0, 1), H: Math.max(B.y1 - B.y0, 1) };
