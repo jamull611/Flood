@@ -223,6 +223,8 @@ dialog { border: 0; border-radius: 16px; padding: 0; background: var(--cp-surfac
 dialog.small-sheet { width: min(560px, 95vw); }
 dialog::backdrop { background: var(--cp-overlay); }
 dialog.sheet { overflow-y: auto; }
+/* small centered pop-ups (also on phones, where other windows fill the screen) */
+dialog.pop { width: min(340px, 92vw) !important; max-width: 92vw !important; height: fit-content !important; max-height: 90dvh !important; margin: auto !important; border-radius: 16px !important; }
 .dlg-head { padding: 14px 20px; border-bottom: 1px solid var(--cp-border); display: flex; align-items: flex-start; gap: 10px; position: sticky; top: 0; background: var(--cp-surface); z-index: 2; }
 .dlg-title { flex: 1; min-width: 0; font-weight: 600; font-size: 16px; }
 .dlg-title .muted { font-weight: 400; margin-top: 2px; }
@@ -1966,7 +1968,7 @@ async function planMove(id, toDate, toIdx) {
 function askDate(id) {
   let dlg = $('#mvDateDlg');
   if (!dlg) {
-    document.body.insertAdjacentHTML('beforeend', `<dialog id="mvDateDlg" class="sheet small-sheet"><form method="dialog" style="padding:16px;display:flex;flex-direction:column;gap:12px">
+    document.body.insertAdjacentHTML('beforeend', `<dialog id="mvDateDlg" class="pop"><form method="dialog" style="padding:16px;display:flex;flex-direction:column;gap:12px">
       <b id="mvDateWho">Move to another date</b>
       <input type="date" id="mvDateIn" style="font-size:18px;padding:8px">
       <div style="display:flex;gap:8px;justify-content:flex-end"><button class="btn" value="cancel">Cancel</button><button class="btn primary" value="ok" id="mvDateOk">Move</button></div></form></dialog>`);
@@ -2773,7 +2775,7 @@ $('#textCopy').addEventListener('click', async () => {
 // ---------- settings ----------
 ['sheetFirm', 'sheetAddress'].forEach(id => $('#' + id).addEventListener('input', e => { S()[id] = e.target.value; clearTimeout(renderSettings.t); renderSettings.t = setTimeout(save, 600); }));
 // Version: bump together with CACHE in sw.js on every release.
-const APP_VERSION = 45;
+const APP_VERSION = 46;
 $('#appVersion').textContent = APP_VERSION;
 // Check for update: fetch the newest page past any saved copy (the web host lets devices reuse a page for
 // up to 10 minutes), then reload if it's newer.
