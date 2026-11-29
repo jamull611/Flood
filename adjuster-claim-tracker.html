@@ -2775,7 +2775,7 @@ $('#textCopy').addEventListener('click', async () => {
 // ---------- settings ----------
 ['sheetFirm', 'sheetAddress'].forEach(id => $('#' + id).addEventListener('input', e => { S()[id] = e.target.value; clearTimeout(renderSettings.t); renderSettings.t = setTimeout(save, 600); }));
 // Version: bump together with CACHE in sw.js on every release.
-const APP_VERSION = 47;
+const APP_VERSION = 48;
 $('#appVersion').textContent = APP_VERSION;
 // Check for update: fetch the newest page past any saved copy (the web host lets devices reuse a page for
 // up to 10 minutes), then reload if it's newer.
@@ -3727,7 +3727,7 @@ window.TRACKER_CONFIG = {
       note('Choose a new password and tap Save new password.');
     }
     const next = session ? session.user : null;
-    if ((next && next.id) === (user && user.id)) { renderUi(); return; }
+    if ((next && next.id) === (user && user.id)) { renderUi(); syncBanner(!next); return; }
     if (channel) { sb.removeChannel(channel); channel = null; }
     if (next && !(await claimDevice(next))) {
       user = null; meta = null;
@@ -3740,14 +3740,32 @@ window.TRACKER_CONFIG = {
     if (!user) {
       meta = null; lastError = '';
       const sn = $('#saveNote'); if (sn) sn.textContent = 'Saved on this device · not syncing';
-      renderUi();
+      renderUi(); syncBanner(true);
       return;
     }
+    syncBanner(false);
     meta = loadMeta(user.id); saveMeta();
     renderUi();
     listen();
     await syncNow(false);
     if (!lastError) renderUi();
+  }
+
+  // A device that isn't signed in keeps its changes to itself; say so plainly, at the top of every screen.
+  function syncBanner(show) {
+    let el = $('#syncBanner');
+    let snoozed = 0; try { snoozed = +localStorage.getItem('adjusterClaimTracker.syncBannerSnooze') || 0; } catch { }
+    if (!show || Date.now() < snoozed) { if (el) el.remove(); return; }
+    if (el) return;
+    document.querySelector('header.topbar').insertAdjacentHTML('afterend', `<div id="syncBanner" class="noprint" style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:center;padding:10px 14px;background:#fef3c7;color:#78350f;border-bottom:1px solid #f59e0b;font-size:14px">
+      <span>⚠ <b>Not syncing:</b> this device isn't signed in. Changes here won't reach your phone or other computers.</span>
+      <button type="button" class="btn small primary" id="sbSignIn">Sign in</button>
+      <button type="button" class="btn small" id="sbLater" title="Hide this for a week (for a device you only use on its own)">Not now</button></div>`);
+    $('#sbSignIn').addEventListener('click', () => {
+      showTab('settings');
+      setTimeout(() => { const f = $('#csPass'); const box = f && (f.closest('details, section, .card, .panel') || f); if (box) { if (box.tagName === 'DETAILS') box.open = true; box.scrollIntoView({ behavior: 'smooth', block: 'center' }); } if (f) { const em = $('#csEmail'); (em && !em.value ? em : f).focus(); } }, 150);
+    });
+    $('#sbLater').addEventListener('click', () => { try { localStorage.setItem('adjusterClaimTracker.syncBannerSnooze', String(Date.now() + 7 * 864e5)); } catch { } syncBanner(false); });
   }
 
   mountUi();
