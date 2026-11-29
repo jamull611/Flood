@@ -79,7 +79,7 @@ const wait = ms => new Promise(r => setTimeout(r, ms));
   check('blocked texting: shows the Allow restricted settings steps', await P.evaluate(() => document.querySelector('#omwDlg').open) && /Allow restricted settings/.test(await P.textContent('#omwBody')));
   await P.click('[data-omw-settings]'); await P.waitForTimeout(200);
   check('...with a working Open app settings button', (await calls()).filter(c => c.method === 'openAppSettings').length >= 2);
-  await P.evaluate(() => showTab('today')); await P.screenshot({ path: 'native-today.png' });
+  await P.evaluate(() => showTab('today')); await P.screenshot({ path: ENV.OUT + '/native-today.png' });
   console.log(`\n${ok} passed, ${bad} failed. Errors:`, errs);
   await b.close(); process.exit(0);
 })().catch(e => { console.error(e); process.exit(1); });
