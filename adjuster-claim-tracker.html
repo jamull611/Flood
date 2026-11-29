@@ -2776,7 +2776,7 @@ $('#textCopy').addEventListener('click', async () => {
 // ---------- settings ----------
 ['sheetFirm', 'sheetAddress'].forEach(id => $('#' + id).addEventListener('input', e => { S()[id] = e.target.value; clearTimeout(renderSettings.t); renderSettings.t = setTimeout(save, 600); }));
 // Version: bump together with CACHE in sw.js on every release.
-const APP_VERSION = 49;
+const APP_VERSION = 50;
 $('#appVersion').textContent = APP_VERSION;
 // Check for update: fetch the newest page past any saved copy (the web host lets devices reuse a page for
 // up to 10 minutes), then reload if it's newer.
@@ -3505,6 +3505,9 @@ window.TRACKER_CONFIG = {
     if (local) { Object.keys(local).forEach(k => delete local[k]); Object.assign(local, data); return local; }
     state.claims.push(data); return data;
   }
+  // The database stamps changes to the microsecond, and a big import puts many in the same millisecond, so the
+  // sync cursor is compared at full precision (comparing milliseconds left it behind and stalled uploads).
+  const usec = t => { const m = /\.(\d+)/.exec(t || ''); return Date.parse(String(t).replace(/\.\d+/, '')) * 1000 + (m ? +(m[1] + '000000').slice(0, 6) : 0); };
   async function pull() {
     let changed = false, settingsChanged = false;
     const bases = [];
@@ -3549,7 +3552,7 @@ window.TRACKER_CONFIG = {
           // No saved copy to compare with (first sync after updating): this device's version is kept.
         }
         // Otherwise: deleted here (the deletion goes up next) or deleted elsewhere but edited here (the edit wins).
-        if (!meta.cursor || Date.parse(r.server_at) > Date.parse(meta.cursor)) meta.cursor = r.server_at;
+        if (!meta.cursor || usec(r.server_at) > usec(meta.cursor)) meta.cursor = r.server_at;
         since = r.server_at;
       }
       saveMeta();
@@ -3667,6 +3670,8 @@ window.TRACKER_CONFIG = {
         if (!meta.basesSeeded) await seedBases();
         await push();
       } while (again && ++rounds < 5);
+      // still not settled: say so instead of showing Synced
+      if (again) throw new Error('changes on another device kept arriving; it will try again in a moment');
       lastError = '';
       meta.lastSync = new Date().toISOString(); saveMeta();
       try { await dailySnapshot(); } catch (e) { console.warn(e); }

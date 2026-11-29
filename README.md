@@ -233,3 +233,11 @@ it only checks that the app compiles. One-time setup:
 5. Actions → **iPad app** → Run workflow. About 15 minutes after it finishes, the build appears in
    App Store Connect → TestFlight. Add yourself under **Internal Testing** once, then install it from the
    TestFlight app on the iPad. Later builds show up there automatically.
+
+## Automated tests
+
+`tests/` holds the automated tests (sync between devices, photos, sketch, contents, route planner, Android
+features). They run on GitHub after every change (Actions → **Tests**); a red ✗ on a commit means a test failed.
+To run them yourself: `cd tests && npm install && npx playwright install chromium && node run.js`
+(or `node run.js sketch` for just the sketch tests). The photo tests use made-up pictures they draw themselves;
+no claim photos are stored in the repository.

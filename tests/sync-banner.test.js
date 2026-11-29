@@ -1,0 +1,23 @@
+const ENV = require('./helpers/env');
+const { chromium } = require('playwright'); const fs = require('fs');
+const S = ENV.OUT; let ok = 0, bad = 0; const check = (n, c, x = '') => { c ? ok++ : bad++; console.log((c ? 'PASS ' : 'FAIL ') + n + (c ? '' : '\n     ' + x)); };
+(async () => {
+  const b = await chromium.launch(); const ctx = await b.newContext({ viewport: { width: 1200, height: 900 } });
+  await ctx.route(/unpkg\.com|arcgis|openstreetmap|google\.com|osrm|photon/, r => r.abort());
+  await ctx.route('**/supabase-js@*/**', r => r.fulfill({ body: fs.readFileSync(S + '/fake2.js'), contentType: 'text/javascript' }));
+  await ctx.exposeBinding('__db', () => ({ data: [] }));
+  const P = await ctx.newPage(); const errs = []; P.on('pageerror', e => errs.push(e.message)); P.on('dialog', d => d.accept());
+  await P.goto('file://' + ENV.ROOT + '/adjuster-claim-tracker.html'); await P.waitForTimeout(1200);
+  check('not signed in: banner shown', await P.isVisible('#syncBanner'));
+  await P.click('#sbSignIn'); await P.waitForTimeout(500);
+  check('Sign in goes to the sign-in form', await P.isVisible('#csEmail') && await P.evaluate(() => document.activeElement && document.activeElement.id === 'csEmail'));
+  await P.fill('#csEmail', 'jim@x.com'); await P.fill('#csPass', 'secret1'); await P.click('#csIn'); await P.waitForTimeout(1200);
+  check('after signing in: banner gone', !(await P.isVisible('#syncBanner')));
+  await P.evaluate(() => window.cloudSync.client().auth.signOut()); await P.waitForTimeout(800);
+  check('signed out: banner back', await P.isVisible('#syncBanner'));
+  await P.click('#sbLater'); await P.waitForTimeout(200);
+  check('Not now hides it', !(await P.isVisible('#syncBanner')));
+  await P.reload(); await P.waitForTimeout(1200);
+  check('...and it stays hidden after reopening (for a week)', !(await P.isVisible('#syncBanner')));
+  console.log(`\n${ok} passed, ${bad} failed`, errs); await b.close(); process.exit(0);
+})().catch(e => { console.error(e); process.exit(1); });

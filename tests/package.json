@@ -1,0 +1,10 @@
+{
+  "name": "claim-tracker-tests",
+  "private": true,
+  "description": "Automated tests for the Adjuster Claim Tracker (run: node run.js)",
+  "scripts": { "test": "node run.js" },
+  "devDependencies": {
+    "jspdf": "4.2.1",
+    "playwright": "1.63.0"
+  }
+}
