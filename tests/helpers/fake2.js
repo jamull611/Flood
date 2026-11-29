@@ -15,6 +15,7 @@
     maybeSingle() { this.one = true; return this; }
     single() { this.one = true; return this; }
     upsert(rows) { this.op = 'upsert'; this.rows = Array.isArray(rows) ? rows : [rows]; return this; }
+    insert(rows) { this.op = 'upsert'; this.rows = Array.isArray(rows) ? rows : [rows]; return this; }
     delete() { this.op = 'delete'; return this; }
     then(res, rej) {
       return db({ op: this.op, table: this.t, f: this.f, ord: this.ord, lim: this.lim, rows: this.rows, user: session && session.user.id })

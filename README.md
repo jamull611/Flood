@@ -241,3 +241,15 @@ features). They run on GitHub after every change (Actions → **Tests**); a red 
 To run them yourself: `cd tests && npm install && npx playwright install chromium && node run.js`
 (or `node run.js sketch` for just the sketch tests). The photo tests use made-up pictures they draw themselves;
 no claim photos are stored in the repository.
+
+## Error reports
+
+Run `supabase/4-errors.sql` once (SQL Editor). After that, crashes, sync failures and scan/labeling failures from
+every device are sent to the `app_errors` table with the tracker version and the device. The app can only add
+reports, not read them. To read them, run in the SQL Editor:
+
+```sql
+select at, version, kind, message, platform,
+       (select email from auth.users u where u.id = e.user_id) as who, detail
+from app_errors e order by at desc limit 100;
+```

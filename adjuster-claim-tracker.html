@@ -12,6 +12,50 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="Claims">
 <script>
+// ---------- error reports ----------
+// Crashes, sync failures and scan/labeling failures are kept on the device and sent to the app_errors table
+// (supabase/4-errors.sql) when online, so problems on someone else's phone can be looked into.
+// The same message is reported at most once every 10 minutes; at most 50 wait on the device.
+window.errlog = (() => {
+  const KEY = 'adjusterClaimTracker.errq';
+  let q = []; try { q = JSON.parse(localStorage.getItem(KEY)) || []; } catch { }
+  const recent = {}; let timer = null, sending = false;
+  const persist = () => { try { localStorage.setItem(KEY, JSON.stringify(q)); } catch { } };
+  const platform = () => {
+    const C = window.Capacitor, app = C && C.isNativePlatform && C.isNativePlatform() ? (C.getPlatform() === 'ios' ? 'iPad/iPhone app' : 'Android app') : 'browser';
+    return (app + ' · ' + navigator.userAgent).slice(0, 200);
+  };
+  function add(kind, message, detail) {
+    try {
+      message = String(message || '(no message)').slice(0, 1000);
+      const k = kind + '|' + message;
+      if (recent[k] && Date.now() - recent[k] < 600000) return;
+      recent[k] = Date.now();
+      let d = detail || null; try { if (d && JSON.stringify(d).length > 6000) d = { note: 'detail too long', start: JSON.stringify(d).slice(0, 2000) }; } catch { d = null; }
+      q.push({ happened: new Date().toISOString(), version: window.APP_VERSION || null, platform: platform(), kind: String(kind).slice(0, 40), message, detail: d });
+      if (q.length > 50) q = q.slice(-50);
+      persist();
+      clearTimeout(timer); timer = setTimeout(flush, 3000);
+    } catch { }
+  }
+  async function flush() {
+    const cs = window.cloudSync, sb = cs && cs.client && cs.client();
+    if (!sb || !q.length || sending || !navigator.onLine) return;
+    sending = true;
+    try {
+      const batch = q.slice(0, 20);
+      const { error } = await sb.from('app_errors').insert(batch);
+      if (!error) { q = q.slice(batch.length); persist(); if (q.length) setTimeout(flush, 1000); }
+    } catch { } finally { sending = false; }
+  }
+  window.addEventListener('error', e => add('error', e.message, { src: String(e.filename || '').split('/').pop(), line: e.lineno, col: e.colno, stack: e.error && String(e.error.stack || '').slice(0, 1500) }));
+  window.addEventListener('unhandledrejection', e => { const r = e.reason; add('promise', (r && r.message) || String(r), { stack: r && String(r.stack || '').slice(0, 1500) }); });
+  window.addEventListener('online', () => setTimeout(flush, 2000));
+  setInterval(flush, 300000);
+  return { add, flush, pending: () => q.length };
+})();
+</script>
+<script>
   (() => {
     const saved = localStorage.getItem('adjusterClaimTracker.theme');
     const theme = saved && saved !== 'auto' ? saved : (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
@@ -2776,7 +2820,7 @@ $('#textCopy').addEventListener('click', async () => {
 // ---------- settings ----------
 ['sheetFirm', 'sheetAddress'].forEach(id => $('#' + id).addEventListener('input', e => { S()[id] = e.target.value; clearTimeout(renderSettings.t); renderSettings.t = setTimeout(save, 600); }));
 // Version: bump together with CACHE in sw.js on every release.
-const APP_VERSION = 50;
+const APP_VERSION = 51; window.APP_VERSION = APP_VERSION;
 $('#appVersion').textContent = APP_VERSION;
 // Check for update: fetch the newest page past any saved copy (the web host lets devices reuse a page for
 // up to 10 minutes), then reload if it's newer.
@@ -3676,9 +3720,11 @@ window.TRACKER_CONFIG = {
       meta.lastSync = new Date().toISOString(); saveMeta();
       try { await dailySnapshot(); } catch (e) { console.warn(e); }
       if (manual) toast('Synced with the cloud.');
+      errlog.flush();
     } catch (e) {
       lastError = (e && e.message) || String(e);
       console.error('Sync failed', e);
+      errlog.add('sync', lastError, { manual: !!manual, claims: state.claims.length, online: navigator.onLine });
       if (manual) toast('Sync failed: ' + esc(lastError), 6000);
     } finally { busy = false; renderUi(); }
   }
@@ -4602,6 +4648,7 @@ window.TRACKER_CONFIG = {
     } finally {
       busy = false; unifyRoomCaptions(); sortItems(); savePositions(); render();
     }
+    if (failed) errlog.add('labels', firstError || 'Some photos failed', { failed, of: todo.length });
     status(failed ? `<span class="stale-warn">Labeled ${todo.length - failed} of ${todo.length}. ${esc(firstError || 'Some photos failed.')}</span> Tap ✨ Label to try the rest again, or type captions yourself.`
       : `✓ Labeled ${todo.length} photos and sorted them into report order. Check the captions, fix anything that's off, then download.`);
   });
@@ -5244,6 +5291,7 @@ window.TRACKER_CONFIG = {
       const inp = dlg.querySelector(`[data-id="${room.id}"] [data-f="name"]`); if (inp) { inp.focus(); inp.select(); }
     } catch (e) {
       const msg = (e && e.message) || String(e);
+      if (!/cancel/i.test(msg)) errlog.add('scan', msg);
       status(/cancel/i.test(msg) ? 'Scan cancelled.' : `<span class="stale-warn">Scan failed: ${esc(msg)}</span>`);
     } finally { scanning = false; render(); }
   }
@@ -5266,6 +5314,7 @@ window.TRACKER_CONFIG = {
       const inp = dlg.querySelector(`[data-id="${room.id}"] [data-f="name"]`); if (inp) { inp.focus(); inp.select(); }
     } catch (e) {
       const msg = (e && e.message) || String(e);
+      if (!/cancel/i.test(msg)) errlog.add('pick-walls', msg);
       status(/cancel/i.test(msg) ? 'Cancelled.' : `<span class="stale-warn">${esc(msg)}</span>`);
     } finally { scanning = false; render(); }
   }
