@@ -308,6 +308,14 @@ h4 { margin: 16px 0 8px; font-size: 14px; display: flex; align-items: center; ga
 .stop-links a { color: inherit; text-decoration: none; overflow-wrap: anywhere; }
 .stop-links a:hover { text-decoration: underline; }
 .day-maps { margin-top: 2px; }
+.drag-h { cursor: grab; touch-action: none; user-select: none; -webkit-user-select: none; font-size: 20px; line-height: 1; padding: 2px 8px 2px 0; color: var(--cp-text-muted); }
+li.stop.dragging { opacity: .3; }
+.drag-ghost { box-shadow: 0 12px 30px rgba(0,0,0,.3); background: var(--cp-surface); opacity: .95; border-radius: 10px; }
+.drop-mark { height: 4px; border-radius: 2px; background: var(--cp-accent); margin: 2px 0; }
+li.stop.drop-empty { border-style: dashed; text-align: center; color: var(--cp-text-muted); }
+.mv-sel { margin-left: auto; font-size: 13px; padding: 2px 4px; max-width: 150px; }
+.day.hold { background: var(--cp-accent-soft); }
+.day-tools { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
 .status-line { padding: 8px 16px; font-size: 13px; color: var(--cp-text-muted); }
 .pin { width: 26px; height: 26px; border-radius: 50%; color: #fff; display: flex; align-items: center; justify-content: center; font-weight: 700; font-size: 12px; border: 2px solid var(--cp-surface); box-shadow: 0 1px 3px rgba(0,0,0,.4); }
 .home { font-size: 22px; }
@@ -1846,14 +1854,22 @@ function renderPlan() {
   const skipped = (plan.skipped || []).map(id => byId[id]).filter(Boolean);
   const unfit = (plan.unfit || []).map(id => byId[id]).filter(Boolean);
   const bookedCount = plan.days.reduce((a, d) => a + d.stops.filter(s => s.pinned).length, 0);
+  const hold = (plan.hold || []).map(id => byId[id]).filter(Boolean);
   planStatus(`<b>${totalStops} inspections over ${plan.days.length} day${plan.days.length === 1 ? '' : 's'}</b>${bookedCount ? ` (including ${bookedCount} booked)` : ''} · ${Math.round(totalDrive / 60 * 10) / 10} hrs total driving` +
     (plan.realRoads ? '' : ' · <span class="stale-warn">Road routing unavailable – times are straight-line estimates</span>') +
     (skipped.length ? `<br><span class="stale-warn">Not scheduled (missing or unfound address): ${skipped.map(c => esc(c.insured)).join(', ')}</span>` : '') +
+    (plan.edited ? '<br><span class="small muted">✋ Edited by hand: times and driving are recalculated for the days you changed. Drag ⠿ to reorder or move stops.</span>' : '<br><span class="small muted">Drag ⠿ to reorder stops or move them to another day; 📅 Move… for another date or On hold.</span>') +
+    (hold.length ? `<br><span class="small">⏸ ${hold.length} on hold (not scheduled when you apply)</span>` : '') +
     (unfit.length ? `<br><span class="stale-warn">Couldn't fit${plan.weekMax ? ' (or over your weekly limit)' : ''}: ${unfit.map(c => esc(c.insured) + (winText(c) ? ` (available ${winText(c)}, too tight)` : '')).join(', ')}</span>` : ''));
   const lods = plan.lodgings || [plan.lodging];
   const multi = lods.length > 1;
   const short = a => esc(String(a || '').split(',')[0]);
-  $('#planDays').innerHTML = plan.days.map((d, i) => {
+  const dayLabel = (d, k) => `Day ${k + 1} · ${new Date(d.date + 'T12:00:00').toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' })}`;
+  const moveMenu = (id, cur) => `<select class="mv-sel noprint" data-mv="${esc(id)}" aria-label="Move to another day"><option value="">📅 Move…</option>${plan.days.map((dd, k) => `<option value="${dd.date}" ${dd.date === cur ? 'disabled' : ''}>${esc(dayLabel(dd, k))}</option>`).join('')}<option value="other">Another date…</option>${cur === 'hold' ? '' : '<option value="hold">On hold (couldn\'t reach)</option>'}</select>`;
+  const holdBox = hold.length ? `<div class="day hold"><h3>⏸ On hold <span class="muted small">(couldn't reach: drag back onto a day, or use Move)</span></h3>
+    <ol class="stops" data-date="hold">${hold.map(c => `<li class="stop" data-id="${c.id}"><div class="stop-head"><span class="drag-h noprint" title="Drag to a day">⠿</span><a href="#" class="stop-name" data-open="${c.id}">${esc(c.insured)}</a>${moveMenu(c.id, 'hold')}</div>
+      <div class="stop-links small">${c.address ? `📍 ${esc(c.address)}` : ''}${c.phone ? ` <a href="tel:${esc(String(c.phone).replace(/[^\d+]/g, ''))}">📞 ${esc(c.phone)}</a>` : ''}</div></li>`).join('')}</ol></div>` : '';
+  $('#planDays').innerHTML = holdBox + plan.days.map((d, i) => {
     const stops = d.stops.map(s => ({ ...s, c: byId[s.id] })).filter(s => s.c);
     const from = lods[d.s || 0] || lods[0], to = lods[d.e || 0] || lods[0], moving = from !== to;
     const gm = 'https://www.google.com/maps/dir/' + [from.address, ...stops.map(s => s.c.address), to.address].map(encodeURIComponent).join('/');
@@ -1863,24 +1879,141 @@ function renderPlan() {
     const summary = stops.length
       ? `${stops.length} stop${stops.length === 1 ? '' : 's'}${d.bonus ? ` (min + ${d.bonus} nearby pickup${d.bonus > 1 ? 's' : ''})` : ''} · ${Math.round(d.driveMin)} min driving · ${Math.round(d.miles)} mi · ${d.leave != null ? `leave ${fmtClock(d.leave)} · ` : ''}${moving ? 'arrive at new place' : 'back'} about ${fmtClock(d.end)}`
       : `Travel only: no claims fit along the way · ${Math.round(d.driveMin)} min · ${Math.round(d.miles)} mi`;
-    return `<div class="day"><h3><span class="swatch" style="background:${colors[i % colors.length]}"></span>Day ${i + 1} · ${dt}</h3>
+    return `<div class="day" data-date="${d.date}"><h3><span class="swatch" style="background:${colors[i % colors.length]}"></span>Day ${i + 1} · ${dt}</h3>
       ${where}<div class="muted small">${summary}</div>
       ${d.conflict ? '<div class="small stale-bad">⚠ The booked appointments on this day can\'t all be reached on time. Check their times.</div>' : ''}
-      <ol class="stops">${stops.map(s => {
+      <ol class="stops" data-date="${d.date}">${stops.length ? '' : '<li class="stop drop-empty small noprint">Drag a claim here</li>'}${stops.map(s => {
         const meta = [esc(s.c.event), s.c.claimNo ? esc(s.c.claimNo) : '', winText(s.c) ? 'available ' + winText(s.c) : ''].filter(Boolean).join(' · ');
         const tel = String(s.c.phone || '').replace(/[^\d+]/g, '');
-        return `<li class="stop">
-          <div class="stop-head"><b class="eta">${fmtClock(s.eta)}</b>${tag(s)}${prioTag(s.c)}</div>
+        return `<li class="stop" data-id="${s.c.id}">
+          <div class="stop-head"><span class="drag-h noprint" title="Drag to reorder or move to another day">⠿</span><b class="eta">${fmtClock(s.eta)}</b>${tag(s)}${prioTag(s.c)}${moveMenu(s.c.id, d.date)}</div>
           <a href="#" class="stop-name" data-open="${s.c.id}">${esc(s.c.insured)}</a>
           ${meta ? `<div class="small muted">${meta}</div>` : ''}
           ${s.late ? '<div class="small stale-bad">⚠ Late for this time</div>' : ''}${s.wait >= 15 ? `<div class="small muted">~${Math.round(s.wait)} min wait before</div>` : ''}
           <div class="stop-links small">${s.c.address ? `<a href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(s.c.address)}" target="_blank" rel="noopener">📍 ${esc(s.c.address)}</a>` : ''}${tel ? `<a href="tel:${esc(tel)}">📞 ${esc(s.c.phone)}</a>` : ''}</div>
         </li>`;
       }).join('')}</ol>
-      <a href="${esc(gm)}" target="_blank" rel="noopener" class="btn small noprint day-maps">Open day in Google Maps ↗</a></div>`;
+      <div class="day-tools noprint"><a href="${esc(gm)}" target="_blank" rel="noopener" class="btn small day-maps">Open day in Google Maps ↗</a>${stops.length > 1 ? `<button type="button" class="btn small" data-best="${d.date}" title="Re-sort this day's stops for the least driving">↻ Best order</button>` : ''}</div></div>`;
   }).join('');
   drawMap();
 }
+// ---------- editing a built plan by hand: reorder, move to another day, put on hold ----------
+function planLodgingFor(plan, date) {
+  const lods = plan.lodgings || [plan.lodging];
+  const at = night => { let k = 0; lods.forEach((l, i) => { if (i && l.from && l.from <= night) k = i; }); return k; };
+  return { s: at(addDays(date, -1)), e: at(date) };
+}
+// Recalculates a day's arrival times, driving and miles for the stops in the order they're in (or the best order).
+async function retimeDay(plan, d, bestOrder) {
+  const lods = plan.lodgings || [plan.lodging];
+  const from = lods[d.s || 0] || lods[0], to = lods[d.e || 0] || lods[0];
+  const cs = d.stops.map(st => claimById(st.id));
+  for (const c of cs) if (c && c.address && !c.lat) await ensureGeo(c);
+  const pts = [from, ...cs.map(c => c && c.lat ? { lat: c.lat, lng: c.lng } : from), to];
+  const M = await travelMatrix(pts), D = M.dur, n = cs.length;
+  if (!M.real) plan.realRoads = false;
+  let order = cs.map((_, k) => k + 1);
+  if (bestOrder && n > 1) order = solveLoop(order, D, 0, n + 1);
+  const P = S().plan, insp = num(P.inspectMin) || 60, gap = Math.max(0, num(P.gap)), startT = hm(P.leave), mode = P.startMode === 'first' ? 'first' : 'leave';
+  let t = startT, prev = 0, drive = 0, dist = 0, leave = startT;
+  const stops = order.map((k, j) => {
+    const st = d.stops[k - 1], c = cs[k - 1] || {}, leg = D[prev][k] / 60;
+    drive += leg; dist += M.dist[prev][k];
+    const arr = j === 0 ? (mode === 'first' ? startT : startT + leg) : t + insp + gap + leg;
+    const booked = st.fixed && c.inspectTime ? hm(c.inspectTime) : null;
+    const earliest = booked != null ? booked : c.availFrom ? hm(c.availFrom) : -Infinity;
+    let eta = Math.max(arr, earliest);
+    if (j === 0 && booked != null) eta = booked;           // leave earlier for an early booked appointment
+    if (j === 0) leave = eta - leg;
+    const latest = booked != null ? booked : c.availTo ? hm(c.availTo) - insp : Infinity;
+    const out = { ...st, eta, wait: j === 0 ? 0 : eta - arr, late: eta > latest + 0.5 };
+    t = eta; prev = k;
+    return out;
+  });
+  const back = D[prev][n + 1] / 60; drive += back; dist += M.dist[prev][n + 1];
+  Object.assign(d, { stops, driveMin: drive, miles: dist / 1609.34, leave: n ? leave : startT, end: (n ? t + insp : startT) + back, bonus: 0, conflict: stops.some(x => x.late) });
+}
+async function planMove(id, toDate, toIdx) {
+  const plan = state.lastPlan; if (!plan) return;
+  plan.hold = plan.hold || [];
+  let stop = null, src = null;
+  for (const d of plan.days) { const i = d.stops.findIndex(x => x.id === id); if (i >= 0) { stop = d.stops.splice(i, 1)[0]; src = d; break; } }
+  if (!stop) { const h = plan.hold.indexOf(id); if (h >= 0) plan.hold.splice(h, 1); stop = { id, fixed: false, pinned: false }; }
+  let dest = null;
+  if (toDate === 'hold') plan.hold.push(id);
+  else {
+    dest = plan.days.find(d => d.date === toDate);
+    if (!dest) {
+      const pr = planLodgingFor(plan, toDate);
+      dest = { date: toDate, s: pr.s, e: pr.e, stops: [], driveMin: 0, miles: 0, bonus: 0 };
+      plan.days.push(dest); plan.days.sort((a, b) => a.date.localeCompare(b.date));
+    }
+    // a booked appointment moved to another day no longer keeps its booked time
+    if (dest !== src) { stop = { ...stop, fixed: false, pinned: false, moved: true }; }
+    dest.stops.splice(toIdx == null ? dest.stops.length : Math.max(0, Math.min(toIdx, dest.stops.length)), 0, stop);
+  }
+  plan.days = plan.days.filter(d => d.stops.length || (d.s !== d.e));
+  plan.edited = true;
+  save(); renderPlan();
+  try {
+    for (const d of [src, dest]) if (d && plan.days.includes(d)) await retimeDay(plan, d);
+    save(); renderPlan();
+  } catch (e) { toast('Couldn\'t update the times: ' + esc(e.message || e)); }
+  const c = claimById(id);
+  if (toDate === 'hold') toast(`${esc((c && c.insured) || 'Claim')} put on hold. It stays unscheduled when you apply.`);
+}
+// drag ⠿ to reorder or move between days (finger, Pencil or mouse)
+(() => {
+  let dg = null;
+  $('#planDays').addEventListener('pointerdown', e => {
+    const h = e.target.closest('.drag-h'); if (!h) return;
+    const li = h.closest('li.stop'); if (!li || !li.dataset.id) return;
+    e.preventDefault();
+    const r = li.getBoundingClientRect(), ghost = li.cloneNode(true);
+    ghost.classList.add('drag-ghost'); ghost.querySelectorAll('select').forEach(x => x.remove());
+    Object.assign(ghost.style, { position: 'fixed', left: r.left + 'px', top: r.top + 'px', width: r.width + 'px', zIndex: 9999, pointerEvents: 'none', listStyle: 'none' });
+    document.body.appendChild(ghost); li.classList.add('dragging');
+    const mark = document.createElement('div'); mark.className = 'drop-mark';
+    dg = { id: li.dataset.id, li, ghost, mark, dy: e.clientY - r.top, target: null };
+  });
+  window.addEventListener('pointermove', e => {
+    if (!dg) return;
+    dg.ghost.style.top = (e.clientY - dg.dy) + 'px';
+    if (e.clientY < 70) window.scrollBy(0, -18); else if (e.clientY > innerHeight - 70) window.scrollBy(0, 18);
+    const el = document.elementFromPoint(e.clientX, e.clientY), ol = el && el.closest('#planDays ol.stops');
+    if (!ol) { dg.mark.remove(); dg.target = null; return; }
+    const items = [...ol.querySelectorAll('li.stop[data-id]')].filter(x => x !== dg.li);
+    let idx = items.length;
+    for (let k = 0; k < items.length; k++) { const b = items[k].getBoundingClientRect(); if (e.clientY < b.top + b.height / 2) { idx = k; break; } }
+    if (idx < items.length) ol.insertBefore(dg.mark, items[idx]); else ol.appendChild(dg.mark);
+    dg.target = { date: ol.dataset.date, idx };
+  });
+  const end = () => {
+    if (!dg) return; const d = dg; dg = null;
+    d.ghost.remove(); d.mark.remove(); d.li.classList.remove('dragging');
+    if (d.target) planMove(d.id, d.target.date, d.target.idx);
+  };
+  window.addEventListener('pointerup', end); window.addEventListener('pointercancel', end);
+  $('#planDays').addEventListener('change', e => {
+    const sel = e.target.closest('select[data-mv]'); if (!sel) return;
+    const id = sel.dataset.mv, v = sel.value; sel.value = '';
+    if (!v) return;
+    if (v !== 'other') return planMove(id, v);
+    const pick = document.createElement('input'); pick.type = 'date'; pick.min = todayISO();
+    Object.assign(pick.style, { position: 'fixed', left: '50%', top: '40%', opacity: 0.01 });
+    document.body.appendChild(pick);
+    pick.addEventListener('change', () => { if (pick.value) planMove(id, pick.value); pick.remove(); });
+    pick.addEventListener('blur', () => setTimeout(() => pick.remove(), 500));
+    try { pick.showPicker(); } catch { pick.remove(); const v2 = prompt('Move to which date? (YYYY-MM-DD)', addDays(todayISO(), 1)); if (v2 && /^\d{4}-\d{2}-\d{2}$/.test(v2)) planMove(id, v2); }
+  });
+  $('#planDays').addEventListener('click', async e => {
+    const b = e.target.closest('[data-best]'); if (!b) return;
+    const plan = state.lastPlan, d = plan && plan.days.find(x => x.date === b.dataset.best); if (!d) return;
+    b.disabled = true; b.textContent = 'Sorting…';
+    try { await retimeDay(plan, d, true); plan.edited = true; save(); renderPlan(); } catch (err) { toast('Couldn\'t re-sort: ' + esc(err.message || err)); b.disabled = false; }
+  });
+})();
+
 let map = null, mapLayers = [], tileLayers = [];
 function setTiles() {
   if (!map) return;
@@ -2629,7 +2762,7 @@ $('#textCopy').addEventListener('click', async () => {
 // ---------- settings ----------
 ['sheetFirm', 'sheetAddress'].forEach(id => $('#' + id).addEventListener('input', e => { S()[id] = e.target.value; clearTimeout(renderSettings.t); renderSettings.t = setTimeout(save, 600); }));
 // Version: bump together with CACHE in sw.js on every release.
-const APP_VERSION = 43;
+const APP_VERSION = 44;
 $('#appVersion').textContent = APP_VERSION;
 // Check for update: fetch the newest page past any saved copy (the web host lets devices reuse a page for
 // up to 10 minutes), then reload if it's newer.

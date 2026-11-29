@@ -119,6 +119,13 @@ publishes it at the link above. The native code is in `android-app/android/app/s
 It's installed from a file rather than the Play Store because Google Play doesn't allow apps to send texts
 on their own.
 
+## Changing a plan by hand
+After **Build best schedule**, drag a stop by its **⠿** handle to reorder it or drop it on another day. Or use
+**📅 Move…** on the stop: another day in the plan, **Another date…** (adds that day), or **On hold** (couldn't reach;
+it's left unscheduled when you apply, and can be dragged back later). Arrival times, driving and miles are
+recalculated for the days you change; **↻ Best order** re-sorts a day for the least driving. A booked appointment
+moved to another day loses its booked time. **Apply dates to claims** uses the edited plan.
+
 ## Photo labeling
 On a claim, open **Report → Photos**:
 1. **＋ Add photos**: pick the inspection photos from your phone or computer, or **🖼 From Google Photos**: sign in
