@@ -2629,7 +2629,7 @@ $('#textCopy').addEventListener('click', async () => {
 // ---------- settings ----------
 ['sheetFirm', 'sheetAddress'].forEach(id => $('#' + id).addEventListener('input', e => { S()[id] = e.target.value; clearTimeout(renderSettings.t); renderSettings.t = setTimeout(save, 600); }));
 // Version: bump together with CACHE in sw.js on every release.
-const APP_VERSION = 41;
+const APP_VERSION = 42;
 $('#appVersion').textContent = APP_VERSION;
 // Check for update: fetch the newest page past any saved copy (the web host lets devices reuse a page for
 // up to 10 minutes), then reload if it's newer.
@@ -4794,11 +4794,17 @@ window.TRACKER_CONFIG = {
     // editing: wide invisible strips over walls, doors and windows so a finger can hit them
     const T = 'rgba(0,0,0,0)';
     // joining rooms at a door: every door and opening can be tapped; the first one picked shows green
-    if (join) lay.items.forEach(t => ['doors', 'openings'].forEach(kind => t[kind].forEach((w, i) => {
-      const picked = join.room === t.r.id && join.kind === kind.slice(0, -1) && join.i === i;
-      S.push({ id: t.r.id, k: 'line', a: w.a, b: w.b, stroke: picked ? '#16a34a' : 'rgba(22,163,74,0.35)', w: picked ? 0.16 : 0.12 });
-      S.push({ id: t.r.id, k: 'line', a: w.a, b: w.b, stroke: T, w: 0.5, tag: kind.slice(0, -1) + '-' + i });
-    })));
+    if (join) {
+      // finger-sized round targets on every door and opening; once one is picked, the other rooms' walls can be
+      // tapped too (for a door the scanner missed on that side)
+      const rad = Math.max(0.3, 0.035 * Math.max(lay.W, lay.H));
+      if (join.room) lay.items.filter(t => t.r.id !== join.room).forEach(t => t.walls.forEach((w, i) => S.push({ id: t.r.id, k: 'line', a: w.a, b: w.b, stroke: T, w: rad * 1.2, tag: 'wall-' + i })));
+      lay.items.forEach(t => ['doors', 'openings'].forEach(kind => t[kind].forEach((w, i) => {
+        const picked = join.room === t.r.id && join.kind === kind.slice(0, -1) && join.i === i;
+        S.push({ id: t.r.id, k: 'line', a: w.a, b: w.b, stroke: picked ? '#16a34a' : 'rgba(22,163,74,0.5)', w: picked ? 0.16 : 0.12 });
+        S.push({ id: t.r.id, k: 'circle', at: [(w.a[0] + w.b[0]) / 2, (w.a[1] + w.b[1]) / 2], rad: picked ? rad * 1.15 : rad, fill: picked ? '#16a34a' : 'rgba(22,163,74,0.55)', tag: kind.slice(0, -1) + '-' + i });
+      })));
+    }
     lay.items.filter(t => edit && t.r.id === sel).forEach(t => {
       t.walls.forEach((w, i) => S.push({ id: t.r.id, k: 'line', a: w.a, b: w.b, stroke: T, w: 0.4, tag: 'wall-' + i }));
       for (const kind of ['openings', 'doors', 'windows']) t[kind].forEach((w, i) => S.push({ id: t.r.id, k: 'line', a: w.a, b: w.b, stroke: T, w: 0.45, tag: kind.slice(0, -1) + '-' + i }));
@@ -4915,7 +4921,7 @@ window.TRACKER_CONFIG = {
         <button type="button" class="btn small" data-square>📐 Square up</button>
         <button type="button" class="btn small" data-undo ${undo.length ? '' : 'disabled'}>↶ Undo</button>
         <button type="button" class="btn small" data-unedit>Back to the scan</button>`}</div>`
-      : !arrange ? '' : joining ? `<div class="sk-tools"><span class="small">🚪 ${joinFirst ? `<b>Now tap the matching door</b> in the room to move. ${esc((rooms(c).find(r => r.id === joinFirst.room) || {}).name || 'That room')} stays put.` : '<b>Tap a door</b> (green) in the room that stays put.'}</span>
+      : !arrange ? '' : joining ? `<div class="sk-tools"><span class="small">🚪 ${joinFirst ? `<b>Step 2:</b> tap the <b>same door</b> (green circle) in the room to move. No door showing there? Tap that room's <b>wall</b> where the door is. ${esc((rooms(c).find(r => r.id === joinFirst.room) || {}).name || 'The first room')} stays put.` : '<b>Step 1:</b> tap the <b>green circle</b> on the door in the room that stays put.'}</span>
         <button type="button" class="btn small" data-joincancel>Cancel</button></div>`
       : `<div class="sk-tools"><span class="small"><b>Drag a room</b> to move it (it snaps to nearby walls). <b>Tap a room</b> to turn it.</span>
       <button type="button" class="btn small primary" data-join>🚪 Join at a door</button>
@@ -5125,7 +5131,9 @@ window.TRACKER_CONFIG = {
   function doorAt(lvl, pick) {
     const t = layout(levelRooms(lvl)).items.find(x => x.r.id === pick.room); if (!t) return null;
     const d = t[pick.kind + 's'][pick.i]; if (!d) return null;
-    const m = [(d.a[0] + d.b[0]) / 2, (d.a[1] + d.b[1]) / 2], dx = d.b[0] - d.a[0], dy = d.b[1] - d.a[1], L = Math.hypot(dx, dy) || 1;
+    let m = [(d.a[0] + d.b[0]) / 2, (d.a[1] + d.b[1]) / 2];
+    if (pick.kind === 'wall' && pick.pt) { const L2 = (d.b[0] - d.a[0]) ** 2 + (d.b[1] - d.a[1]) ** 2 || 1, f = Math.max(0, Math.min(1, ((pick.pt[0] - d.a[0]) * (d.b[0] - d.a[0]) + (pick.pt[1] - d.a[1]) * (d.b[1] - d.a[1])) / L2)); m = [d.a[0] + (d.b[0] - d.a[0]) * f, d.a[1] + (d.b[1] - d.a[1]) * f]; }
+    const dx = d.b[0] - d.a[0], dy = d.b[1] - d.a[1], L = Math.hypot(dx, dy) || 1;
     let n = [-dy / L, dx / L]; const c = centroid(t.outline.length >= 3 ? t.outline : hull(ptsOf(t)));
     if ((m[0] - c[0]) * n[0] + (m[1] - c[1]) * n[1] < 0) n = [-n[0], -n[1]];
     return { t, m, n };
@@ -5143,15 +5151,17 @@ window.TRACKER_CONFIG = {
   }
   function joinDown(e) {
     const el = e.target.closest('[data-tag]'), sv = e.target.closest('svg.sk-plan'); if (!el || !sv) return;
-    const m = /^(door|opening)-(\d+)$/.exec(el.dataset.tag); if (!m) return;
+    const m = /^(door|opening|wall)-(\d+)$/.exec(el.dataset.tag); if (!m) return;
     e.preventDefault();
-    const pick = { room: el.dataset.room, kind: m[1], i: +m[2], lvl: sv.dataset.level };
+    const p0 = svgPoint(sv, e);
+    const pick = { room: el.dataset.room, kind: m[1], i: +m[2], lvl: sv.dataset.level, pt: [p0.x, p0.y] };
+    if (m[1] === 'wall' && !joinFirst) return;
     if (!joinFirst || joinFirst.lvl !== pick.lvl) { joinFirst = pick; render(); return; }
     if (pick.room === joinFirst.room) { joinFirst = pick; render(); return; }
     const R = levelRooms(pick.lvl), A = R.find(r => r.id === joinFirst.room), B = R.find(r => r.id === pick.room);
     if (joinRooms(pick.lvl, joinFirst, pick)) {
       selId = B.id; joining = false; joinFirst = null; save(); render();
-      status(`✓ Joined <b>${esc(B.name || 'Room')}</b> to <b>${esc(A.name || 'Room')}</b> at the ${m[1]}. If it's facing the wrong way, tap ↺ 90° / ↻ 90°, or Join again.`);
+      status(`✓ Joined <b>${esc(B.name || 'Room')}</b> to <b>${esc(A.name || 'Room')}</b> at the ${m[1] === 'wall' ? 'door' : m[1]}. If it's facing the wrong way, tap ↺ 90° / ↻ 90°, or Join again.`);
     }
   }
   $('#skBody').addEventListener('click', e => {
