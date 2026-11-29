@@ -10,6 +10,7 @@ import ReplayKit
 import Photos
 import CoreImage
 import SceneKit
+import AVFoundation
 
 /// The app's main screen: the tracker web page, with the TrackerNative plugin added.
 class MainViewController: CAPBridgeViewController, UIGestureRecognizerDelegate {
@@ -215,6 +216,8 @@ final class RoomScanViewController: UIViewController, RoomCaptureViewDelegate, R
     private let titleLabel = UILabel()
     // guidance while scanning
     private let guide = UILabel()
+    private lazy var lightButton = Torch.button(self, #selector(lightTapped))
+    private var lightOffByUser = false
     private let checklist = UILabel()
     private let liveMap = LiveMapView()
     private weak var viewDelegate: RoomCaptureSessionDelegate?
@@ -322,7 +325,7 @@ final class RoomScanViewController: UIViewController, RoomCaptureViewDelegate, R
         liveMap.backgroundColor = UIColor.black.withAlphaComponent(0.55)
         liveMap.layer.cornerRadius = 12
         liveMap.clipsToBounds = true
-        for v in [titleLabel, doneButton, cancelButton, shutterButton, countLabel, guide, checklist, liveMap] as [UIView] { v.translatesAutoresizingMaskIntoConstraints = false; view.addSubview(v) }
+        for v in [titleLabel, doneButton, cancelButton, shutterButton, countLabel, guide, checklist, liveMap, lightButton] as [UIView] { v.translatesAutoresizingMaskIntoConstraints = false; view.addSubview(v) }
         view.addSubview(flash)
         let g = view.safeAreaLayoutGuide
         NSLayoutConstraint.activate([
@@ -336,6 +339,8 @@ final class RoomScanViewController: UIViewController, RoomCaptureViewDelegate, R
             shutterButton.bottomAnchor.constraint(equalTo: g.bottomAnchor, constant: -24),
             countLabel.centerXAnchor.constraint(equalTo: g.centerXAnchor),
             countLabel.bottomAnchor.constraint(equalTo: shutterButton.topAnchor, constant: -8),
+            lightButton.trailingAnchor.constraint(equalTo: g.trailingAnchor, constant: -24),
+            lightButton.bottomAnchor.constraint(equalTo: g.bottomAnchor, constant: -28),
             guide.topAnchor.constraint(equalTo: doneButton.bottomAnchor, constant: 12),
             guide.centerXAnchor.constraint(equalTo: g.centerXAnchor),
             guide.widthAnchor.constraint(lessThanOrEqualTo: g.widthAnchor, multiplier: 0.75),
@@ -370,11 +375,13 @@ final class RoomScanViewController: UIViewController, RoomCaptureViewDelegate, R
             autoTimer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in self?.autoShot() }
         }
         if record { startRecording() }
-        gapCount = 0; warnedGaps = false; lastInstruction = .normal; tipIndex = 0
+        gapCount = 0; warnedGaps = false; lastInstruction = .normal; tipIndex = 0; lightOffByUser = false
+        Torch.show(lightButton)
         liveMap.clear(); updateGuide(); updateChecklist(walls: 0, doors: 0, windows: 0, openings: 0, items: 0, floor: false)
         guide.isHidden = false; checklist.isHidden = false; liveMap.isHidden = false
         tipTimer?.invalidate()
         tipTimer = Timer.scheduledTimer(withTimeInterval: 7, repeats: true) { [weak self] _ in guard let self = self else { return }; self.tipIndex += 1; self.updateGuide() }
+        darkCheck()
     }
 
     override func viewWillDisappear(_ animated: Bool) {
@@ -396,6 +403,7 @@ final class RoomScanViewController: UIViewController, RoomCaptureViewDelegate, R
         if scanning {
             scanning = false
             tipTimer?.invalidate()
+            Torch.set(false); Torch.show(lightButton)
             guide.isHidden = true; checklist.isHidden = true
             autoTimer?.invalidate()
             shutterButton.isHidden = true
@@ -411,6 +419,7 @@ final class RoomScanViewController: UIViewController, RoomCaptureViewDelegate, R
     @objc private func cancelTapped() {
         autoTimer?.invalidate()
         tipTimer?.invalidate()
+        Torch.set(false)
         if scanning { scanning = false; captureView.captureSession.stop(pauseARSession: false) }
         finish(nil, nil)
     }
@@ -535,7 +544,26 @@ final class RoomScanViewController: UIViewController, RoomCaptureViewDelegate, R
     func captureSession(_ session: RoomCaptureSession, didEndWith data: CapturedRoomData, error: Error?) { viewDelegate?.captureSession(session, didEndWith: data, error: error) }
     func captureSession(_ session: RoomCaptureSession, didProvide instruction: RoomCaptureSession.Instruction) {
         viewDelegate?.captureSession(session, didProvide: instruction)
-        DispatchQueue.main.async { self.lastInstruction = instruction; self.updateGuide() }
+        DispatchQueue.main.async {
+            self.lastInstruction = instruction; self.updateGuide()
+            if instruction == .turnOnLight && !Torch.isOn && !self.lightOffByUser { Torch.set(true); Torch.show(self.lightButton) }
+        }
+    }
+
+    /// Turns the light on by itself when the camera sees very little light (unless you switched it off).
+    private func darkCheck() {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
+            guard let self = self, self.scanning else { return }
+            if !Torch.isOn, !self.lightOffByUser, let est = self.arSession.currentFrame?.lightEstimate, est.ambientIntensity < 250 {
+                Torch.set(true); Torch.show(self.lightButton)
+            }
+            self.darkCheck()
+        }
+    }
+
+    @objc private func lightTapped() {
+        let on = !Torch.isOn
+        Torch.set(on); lightOffByUser = !on; Torch.show(lightButton)
     }
 
     private func updateGuide() {
@@ -544,7 +572,7 @@ final class RoomScanViewController: UIViewController, RoomCaptureViewDelegate, R
         case .moveCloseToWall: text = "Move closer to the wall"
         case .moveAwayFromWall: text = "Step back from the wall"
         case .slowDown: text = "Slow down"
-        case .turnOnLight: text = "Turn on more lights"
+        case .turnOnLight: text = Torch.isOn ? "Still dark: turn on room lights if you can" : "Turn on more lights, or tap the 🔦 button"
         case .lowTexture: text = "Aim at a spot with more detail (edges, trim, furniture)"
         default: text = gapCount > 0 ? "Point at the orange gaps on the map to finish those walls" : tips[tipIndex % tips.count]
         }
@@ -592,6 +620,9 @@ final class WallPickViewController: UIViewController {
     private var timer: Timer?
     private var finished = false
     private var buttons: [String: UIButton] = [:]
+    private lazy var lightButton = Torch.button(self, #selector(lightTapped))
+    private var lightOffByUser = false
+    @objc private func lightTapped() { let on = !Torch.isOn; Torch.set(on); lightOffByUser = !on; Torch.show(lightButton) }
 
     init(session: ARSession, title: String) { self.session = session; self.titleText = title; super.init(nibName: nil, bundle: nil) }
     required init?(coder: NSCoder) { fatalError("not used") }
@@ -632,7 +663,7 @@ final class WallPickViewController: UIViewController {
         for (t, k) in [("Undo wall", "undo"), ("Door", "door"), ("Window", "window"), ("Opening", "opening"), ("Ceiling", "ceiling")] { bottom.addArrangedSubview(button(t, k, filled: false)) }
         let add = button("＋ Add wall", "wall", filled: true)
 
-        for v in [info, mini, top, bottom, add] as [UIView] { v.translatesAutoresizingMaskIntoConstraints = false; view.addSubview(v) }
+        for v in [info, mini, top, bottom, add, lightButton] as [UIView] { v.translatesAutoresizingMaskIntoConstraints = false; view.addSubview(v) }
         let g = view.safeAreaLayoutGuide
         NSLayoutConstraint.activate([
             cross.centerXAnchor.constraint(equalTo: view.centerXAnchor), cross.centerYAnchor.constraint(equalTo: view.centerYAnchor),
@@ -643,6 +674,7 @@ final class WallPickViewController: UIViewController {
             mini.trailingAnchor.constraint(equalTo: g.trailingAnchor, constant: -16), mini.topAnchor.constraint(equalTo: info.bottomAnchor, constant: 12),
             mini.widthAnchor.constraint(equalToConstant: 220), mini.heightAnchor.constraint(equalToConstant: 220),
             add.centerXAnchor.constraint(equalTo: g.centerXAnchor), add.bottomAnchor.constraint(equalTo: bottom.topAnchor, constant: -14),
+            lightButton.trailingAnchor.constraint(equalTo: g.trailingAnchor, constant: -24), lightButton.centerYAnchor.constraint(equalTo: add.centerYAnchor),
             bottom.centerXAnchor.constraint(equalTo: g.centerXAnchor), bottom.bottomAnchor.constraint(equalTo: g.bottomAnchor, constant: -16),
         ])
     }
@@ -733,6 +765,8 @@ final class WallPickViewController: UIViewController {
     }
 
     private func refresh() {
+        if !Torch.isOn, !lightOffByUser, let est = session.currentFrame?.lightEstimate, est.ambientIntensity < 250 { Torch.set(true) }
+        Torch.show(lightButton)
         let what: String
         if let p = pending { what = "Now aim at the other side of the \(p.kind) and tap \(p.kind.capitalized)." }
         else if walls.isEmpty { what = "Aim the circle at a wall and tap ＋ Add wall. Then go around the room in order." }
@@ -814,6 +848,7 @@ final class WallPickViewController: UIViewController {
     private func finish(_ room: [String: Any]?) {
         guard !finished else { return }
         finished = true
+        Torch.set(false)
         for m in marks { m.removeFromParentNode() }
         dismiss(animated: true) { self.onFinish?(room) }
     }
@@ -909,6 +944,37 @@ final class LiveMapView: UIView {
         stroke(doors.compactMap(ends), .systemOrange, 6)
         stroke(windows.compactMap(ends), .systemBlue, 5)
         stroke(gaps, .systemOrange, 3, dash: true)
+    }
+}
+
+/// The camera flash as a steady light while scanning a dark room.
+enum Torch {
+    static var device: AVCaptureDevice? { AVCaptureDevice.default(for: .video) }
+    static var available: Bool { device?.hasTorch ?? false }
+    static var isOn: Bool { device?.torchMode == .on }
+    static func set(_ on: Bool) {
+        guard let d = device, d.hasTorch else { return }
+        do {
+            try d.lockForConfiguration()
+            if on { try d.setTorchModeOn(level: min(0.8, AVCaptureDevice.maxAvailableTorchLevel)) } else { d.torchMode = .off }
+            d.unlockForConfiguration()
+        } catch { }
+    }
+    /// A round button that switches the light; `userChoice` remembers if you turned it off yourself.
+    static func button(_ target: Any, _ action: Selector) -> UIButton {
+        var c = UIButton.Configuration.gray()
+        c.image = UIImage(systemName: "flashlight.off.fill", withConfiguration: UIImage.SymbolConfiguration(pointSize: 22, weight: .semibold))
+        c.cornerStyle = .capsule
+        c.contentInsets = NSDirectionalEdgeInsets(top: 14, leading: 14, bottom: 14, trailing: 14)
+        let b = UIButton(configuration: c)
+        b.addTarget(target, action: action, for: .touchUpInside)
+        b.isHidden = !available
+        return b
+    }
+    static func show(_ b: UIButton) {
+        b.configuration?.image = UIImage(systemName: isOn ? "flashlight.on.fill" : "flashlight.off.fill", withConfiguration: UIImage.SymbolConfiguration(pointSize: 22, weight: .semibold))
+        b.configuration?.baseBackgroundColor = isOn ? .systemYellow : nil
+        b.configuration?.baseForegroundColor = isOn ? .black : nil
     }
 }
 
