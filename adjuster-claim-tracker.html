@@ -2629,7 +2629,7 @@ $('#textCopy').addEventListener('click', async () => {
 // ---------- settings ----------
 ['sheetFirm', 'sheetAddress'].forEach(id => $('#' + id).addEventListener('input', e => { S()[id] = e.target.value; clearTimeout(renderSettings.t); renderSettings.t = setTimeout(save, 600); }));
 // Version: bump together with CACHE in sw.js on every release.
-const APP_VERSION = 42;
+const APP_VERSION = 43;
 $('#appVersion').textContent = APP_VERSION;
 // Check for update: fetch the newest page past any saved copy (the web host lets devices reuse a page for
 // up to 10 minutes), then reload if it's newer.
@@ -4639,6 +4639,7 @@ window.TRACKER_CONFIG = {
   const JSPDF_URL = 'https://cdn.jsdelivr.net/npm/jspdf@4.2.1/dist/jspdf.umd.min.js';
   const LEVELS = ['Basement', 'Main Level', 'Upper Level', 'Attic', 'Crawlspace', 'Garage'];
   const FT = 3.28084, SF = 10.7639, IN = 0.0254;
+  let selEl = null; const zoom = {}; let pinch = null, pan = null; const touches = new Map();
   let claimId = null, canScan = false, canPick = false, scanning = false, arrange = false, editing = false, addKind = null, selId = null, joining = false, joinFirst = null;
   const undo = [];
   // What the scanner recognizes. cov: a starting guess for Contents or Building coverage; change it on the list.
@@ -4681,7 +4682,8 @@ window.TRACKER_CONFIG = {
       return { ...d, a: [cx - ux * hw, cy - uy * hw], b: [cx + ux * hw, cy + uy * hw] };
     };
     const ok = d => d.e < edges.length;
-    return { ...r, floors: [P], walls: edges.map(([a, b]) => ({ a, b, w: Math.hypot(b[0] - a[0], b[1] - a[1]), h, y: h / 2 })),
+    const miss = new Set(E.missing || []);
+    return { ...r, floors: [P], walls: edges.map(([a, b], i) => ({ a, b, w: Math.hypot(b[0] - a[0], b[1] - a[1]), h, y: h / 2, missing: miss.has(i) || undefined })),
       doors: (E.doors || []).filter(ok).map(on), windows: (E.windows || []).filter(ok).map(on), openings: (E.openings || []).filter(ok).map(on), objects: E.objects || [] };
   }
   const outline = r => { const g = geom(r), f = (g.floors || []).filter(p => p.length >= 3).sort((a, b) => area(b) - area(a))[0]; return f || hull((g.walls || []).flatMap(w => [w.a, w.b])); };
@@ -4689,7 +4691,8 @@ window.TRACKER_CONFIG = {
   function metrics(r) {
     const g = geom(r), p = outline(r), h = r.edit ? r.edit.h : median((g.walls || []).map(w => w.h));
     const floor = p.length >= 3 ? area(p) * SF : 0;
-    return { floor, ceiling: floor, walls: (g.walls || []).reduce((s, w) => s + w.w * w.h, 0) * SF, perim: p.length >= 3 ? perim(p) * FT : 0, height: h, doors: (g.doors || []).length, windows: (g.windows || []).length, openings: (g.openings || []).length };
+    const missLen = (g.walls || []).slice(0, p.length).filter(w => w.missing).reduce((s, w) => s + w.w, 0);
+    return { floor, ceiling: floor, walls: (g.walls || []).filter(w => !w.missing).reduce((s, w) => s + w.w * w.h, 0) * SF, perim: p.length >= 3 ? (perim(p) - missLen) * FT : 0, height: h, doors: (g.doors || []).length, windows: (g.windows || []).length, openings: (g.openings || []).length };
   }
   const ftIn = m => { const i = Math.round(m * 39.3701); return `${Math.floor(i / 12)}' ${i % 12}"`; };
   const n0 = v => Math.round(v).toLocaleString();
@@ -4784,7 +4787,11 @@ window.TRACKER_CONFIG = {
       S.push({ id: t.r.id, k: 'poly', pts: o.corners, stroke: ed ? '#9ca3af' : '#b9c0ca', w: 0.02, fill: ed ? 'rgba(0,0,0,0.04)' : undefined, tag: ed ? 'obj-' + i : undefined });
       const c = centroid(o.corners); S.push({ id: t.r.id, k: 'text', at: c, text: ITEM[o.type] ? ITEM[o.type].short : o.type, size: 0.15, color: '#6b7280', tag: ed ? 'obj-' + i : undefined });
     }));
-    lay.items.forEach(t => t.walls.forEach(w => S.push({ id: t.r.id, k: 'line', a: w.a, b: w.b, stroke: '#1f2937', w: 0.12 })));
+    lay.items.forEach(t => t.walls.forEach((w, i) => {
+      const picked = edit && t.r.id === sel && selEl && selEl.kind === 'wall' && selEl.i === i;
+      if (w.missing) S.push({ id: t.r.id, k: 'line', a: w.a, b: w.b, stroke: picked ? '#2563eb' : '#9ca3af', w: 0.05, dash: true });
+      else S.push({ id: t.r.id, k: 'line', a: w.a, b: w.b, stroke: picked ? '#2563eb' : '#1f2937', w: picked ? 0.16 : 0.12 });
+    }));
     lay.items.forEach(t => {
       t.openings.forEach(w => S.push({ id: t.r.id, k: 'line', a: w.a, b: w.b, stroke: '#ffffff', w: 0.14 }, { id: t.r.id, k: 'line', a: w.a, b: w.b, stroke: '#6b7280', w: 0.05, dash: true }));
       if (!t.r.edit) gaps(t).forEach(([a, b]) => S.push({ id: t.r.id, k: 'line', a, b, stroke: '#f97316', w: 0.06, dash: true, gap: true }));
@@ -4831,6 +4838,14 @@ window.TRACKER_CONFIG = {
       }
       if (edit && t.r.id === sel) t.outline.forEach((p, i) => S.push({ id: t.r.id, k: 'circle', at: p, rad: 0.17, fill: '#f59e0b', tag: 'corner-' + i }));
       if (edit && t.r.id === sel && wallStart) S.push({ id: t.r.id, k: 'circle', at: wallStart, rad: 0.14, fill: '#16a34a' });
+      if (edit && t.r.id === sel && selEl && selEl.kind === 'wall' && t.walls[selEl.i]) {
+        const w = t.walls[selEl.i];
+        S.push({ id: t.r.id, k: 'circle', at: [(w.a[0] + w.b[0]) / 2, (w.a[1] + w.b[1]) / 2], rad: 0.2, fill: '#2563eb', tag: 'wmove-' + selEl.i });
+      }
+      if (edit && t.r.id === sel && selEl && selEl.kind !== 'wall') {
+        const d = t[selEl.kind + 's'] && t[selEl.kind + 's'][selEl.i];
+        if (d) S.push({ id: t.r.id, k: 'line', a: d.a, b: d.b, stroke: '#2563eb', w: 0.14 });
+      }
     });
     return S;
   }
@@ -4845,7 +4860,7 @@ window.TRACKER_CONFIG = {
       if (s.k === 'line') return `<line ${id} x1="${s.a[0]}" y1="${s.a[1]}" x2="${s.b[0]}" y2="${s.b[1]}" stroke="${s.stroke}" stroke-width="${s.w}" stroke-linecap="${s.dash ? 'butt' : 'square'}" ${s.dash ? 'stroke-dasharray="0.12 0.08"' : ''}/>`;
       return `<text ${id} ${s.tag ? '' : 'pointer-events="none"'} x="${s.at[0]}" y="${s.at[1]}" font-size="${s.size}" fill="${s.color}" text-anchor="middle" dominant-baseline="middle" ${s.bold ? 'font-weight="700"' : ''} ${s.rot ? `transform="rotate(${s.rot.toFixed(1)} ${s.at[0]} ${s.at[1]})"` : ''}>${esc(s.text)}</text>`;
     }).join('');
-    return `<svg class="sk-plan" data-level="${esc(level || '')}" viewBox="${vb}" xmlns="http://www.w3.org/2000/svg" font-family="system-ui, sans-serif">${body}</svg>`;
+    return `<svg class="sk-plan${zoom[level] && zoom[level].s > 1.01 ? ' zoomed' : ''}" data-level="${esc(level || '')}" viewBox="${vb}" xmlns="http://www.w3.org/2000/svg" font-family="system-ui, sans-serif">${body}</svg>`;
   }
 
   const byLevel = c => { const g = {}; rooms(c).forEach(r => (g[r.level || 'Main Level'] = g[r.level || 'Main Level'] || []).push(r)); const ord = l => { const i = LEVELS.indexOf(l); return i < 0 ? 99 : i; }; return Object.entries(g).sort((a, b) => ord(a[0]) - ord(b[0])); };
@@ -4870,6 +4885,11 @@ window.TRACKER_CONFIG = {
 #sketchDlg.arranging .sk-plan, #sketchDlg.editing .sk-plan { touch-action:none; cursor:move; outline:2px dashed #f59e0b; }
 #sketchDlg.editing .sk-plan { cursor:pointer; }
 #sketchDlg .sk-water input { width:64px; }
+#sketchDlg .sk-plan.zoomed { touch-action:none; }
+#sketchDlg .sk-zoom { display:flex; gap:6px; align-items:center; margin:4px 0 6px; flex-wrap:wrap; }
+#sketchDlg .sk-zoom .btn { min-width:40px; }
+#sketchDlg .sk-panel { display:flex; flex-wrap:wrap; gap:8px; align-items:center; width:100%; padding-top:8px; border-top:1px solid var(--cp-border); }
+#sketchDlg .sk-panel input[type=text] { width:84px; }
 #sketchDlg .sk-tools { position:sticky; top:0; z-index:2; background:var(--cp-bg-elevated); color:var(--cp-text); border:1px solid var(--cp-border); border-radius:10px; padding:10px; margin-bottom:8px; display:flex; flex-wrap:wrap; gap:8px; align-items:center; box-shadow:0 4px 12px rgba(0,0,0,.15); }
 #sketchDlg .sk-tools .small { font-size:14px; color:var(--cp-text); }
 #sketchDlg .ct-below, #contentsDlg .ct-below { color:var(--cp-warning); }
@@ -4914,13 +4934,14 @@ window.TRACKER_CONFIG = {
     $('#skEdit').textContent = editing ? '✓ Done editing' : '✏️ Edit rooms';
     const selR = list.find(r => r.id === selId);
     const tools = editing ? `<div class="sk-tools">${!selR ? '<span class="small"><b>Tap a room</b> to edit it.</span>' : `
-        <span class="small">Editing <b>${esc(selR.name || 'Room')}</b>: drag the orange corners (tap one to remove it), tap a wall length to type it, tap a door, window or item to remove it.</span>
+        <span class="small">Editing <b>${esc(selR.name || 'Room')}</b>: <b>tap a wall or a door/window</b> to change it; drag the orange corners (tap one to remove it); tap an item to remove it.</span>
         <label class="small">Ceiling height <input id="skHeight" value="${esc(ftIn(selR.edit ? selR.edit.h : metrics(selR).height))}" style="width:80px"></label>
         ${['wall', 'door', 'window', 'opening'].map(k => `<button type="button" class="btn small ${addKind === k ? 'primary' : ''}" data-add="${k}">＋ ${k[0].toUpperCase() + k.slice(1)}</button>`).join('')}
         ${addKind === 'wall' ? `<span class="small"><b>${wallStart ? 'Tap where the wall ends' : 'Tap where the wall starts'}</b> (it snaps to corners and walls).</span>` : addKind ? `<span class="small"><b>Tap a wall</b> to put the ${addKind} there.</span>` : ''}
         <button type="button" class="btn small" data-square>📐 Square up</button>
         <button type="button" class="btn small" data-undo ${undo.length ? '' : 'disabled'}>↶ Undo</button>
-        <button type="button" class="btn small" data-unedit>Back to the scan</button>`}</div>`
+        <button type="button" class="btn small" data-unedit>Back to the scan</button>
+        ${selPanel(selR)}`}</div>`
       : !arrange ? '' : joining ? `<div class="sk-tools"><span class="small">🚪 ${joinFirst ? `<b>Step 2:</b> tap the <b>same door</b> (green circle) in the room to move. No door showing there? Tap that room's <b>wall</b> where the door is. ${esc((rooms(c).find(r => r.id === joinFirst.room) || {}).name || 'The first room')} stays put.` : '<b>Step 1:</b> tap the <b>green circle</b> on the door in the room that stays put.'}</span>
         <button type="button" class="btn small" data-joincancel>Cancel</button></div>`
       : `<div class="sk-tools"><span class="small"><b>Drag a room</b> to move it (it snaps to nearby walls). <b>Tap a room</b> to turn it.</span>
@@ -4938,7 +4959,8 @@ window.TRACKER_CONFIG = {
       return `<div class="row" style="margin:14px 0 6px;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px"><h4 style="margin:0">${esc(lvl)} <span class="count">${rs.length} room${rs.length === 1 ? '' : 's'} · ${n0(tot.floor)} SF</span></h4>
         ${rs.some(r => !r.edit && layout([r]).items.some(t => gaps(t).length)) ? '<span class="small" style="color:var(--cp-warning)">Orange dashes: no wall found. Tap ✏️ Edit rooms, then the room, to close them.</span>' : ''}
         <label class="small sk-water">Interior water line <input data-water="${esc(lvl)}" value="${esc(String(wl))}" inputmode="decimal" placeholder="in."> in.</label></div>
-        ${svg(layout(rs), lvl, arrange || editing ? selId : null, null, editing, arrange && joining ? (joinFirst || {}) : null)}
+        <div class="sk-zoom"><button type="button" class="btn small" data-zoom="out" data-level="${esc(lvl)}" title="Zoom out">−</button><button type="button" class="btn small" data-zoom="in" data-level="${esc(lvl)}" title="Zoom in">＋</button><button type="button" class="btn small" data-zoom="fit" data-level="${esc(lvl)}">Fit</button><span class="small muted">Pinch to zoom, two fingers to move around</span></div>
+        ${(() => { const L = layout(rs); return svg(L, lvl, arrange || editing ? selId : null, zoomVB(lvl, L), editing, arrange && joining ? (joinFirst || {}) : null); })()}
         <div class="sk-tablewrap"><table><thead><tr><th>Room</th><th>Floor SF</th><th>Wall SF</th><th>Ceiling SF</th><th>Floor perimeter LF</th><th>Ceiling height</th><th>Doors</th><th>Windows</th></tr></thead><tbody>
         ${rs.map(r => { const m = metrics(r); return `<tr><td>${esc(r.name || 'Room')}</td><td>${n0(m.floor)}</td><td>${n0(m.walls)}</td><td>${n0(m.ceiling)}</td><td>${n0(m.perim)}</td><td>${m.height ? ftIn(m.height) : ''}</td><td>${m.doors}</td><td>${m.windows}</td></tr>`; }).join('')}
         <tr><td><b>Total</b></td><td><b>${n0(tot.floor)}</b></td><td><b>${n0(tot.walls)}</b></td><td><b>${n0(tot.floor)}</b></td><td><b>${n0(tot.perim)}</b></td><td></td><td></td><td></td></tr></tbody></table></div>
@@ -5058,6 +5080,81 @@ window.TRACKER_CONFIG = {
     }
     syncRoomList(c); syncContents(c); save(); render();
   });
+  // ---------- zoom: ＋ / − / Fit, pinch and two-finger pan (iPad), Ctrl + scroll (computer) ----------
+  const PAD = 0.8;
+  const baseVB = L => [L.x0 - PAD, L.y0 - PAD, L.W + 2 * PAD, L.H + 2 * PAD];
+  function zoomVB(lvl, L) {
+    const z = zoom[lvl], [x, y, w, h] = baseVB(L);
+    if (!z || z.s <= 1.01) return null;
+    const W = w / z.s, H = h / z.s;
+    return `${(z.cx - W / 2).toFixed(3)} ${(z.cy - H / 2).toFixed(3)} ${W.toFixed(3)} ${H.toFixed(3)}`;
+  }
+  const levelLay = lvl => layout(levelRooms(lvl));
+  function setZoom(lvl, s, cx, cy) {
+    const [x, y, w, h] = baseVB(levelLay(lvl));
+    s = Math.max(1, Math.min(12, s));
+    if (cx == null) { const z = zoom[lvl]; cx = z ? z.cx : x + w / 2; cy = z ? z.cy : y + h / 2; }
+    zoom[lvl] = { s, cx, cy };
+    const sv = $('#skBody').querySelector(`svg.sk-plan[data-level="${CSS.escape(lvl)}"]`);
+    if (sv) { const vb = zoomVB(lvl, levelLay(lvl)); sv.setAttribute('viewBox', vb || baseVB(levelLay(lvl)).map(v => v.toFixed(3)).join(' ')); sv.classList.toggle('zoomed', s > 1.01); }
+  }
+  $('#skBody').addEventListener('click', e => {
+    const b = e.target.closest('[data-zoom]'); if (!b) return;
+    const lvl = b.dataset.level, z = zoom[lvl] || { s: 1 };
+    if (b.dataset.zoom === 'fit') { delete zoom[lvl]; setZoom(lvl, 1); delete zoom[lvl]; }
+    else setZoom(lvl, z.s * (b.dataset.zoom === 'in' ? 1.5 : 1 / 1.5));
+  });
+  $('#skBody').addEventListener('wheel', e => {
+    const sv = e.target.closest('svg.sk-plan'); if (!sv || !(e.ctrlKey || e.metaKey)) return;
+    e.preventDefault();
+    const lvl = sv.dataset.level, z = zoom[lvl] || { s: 1 }, p = svgPoint(sv, e), s1 = Math.max(1, Math.min(12, z.s * Math.exp(-e.deltaY * 0.01)));
+    const [vx, vy, vw, vh] = sv.getAttribute('viewBox').split(' ').map(Number), fx = (p.x - vx) / vw, fy = (p.y - vy) / vh;
+    const [, , bw, bh] = baseVB(levelLay(lvl)), W = bw / s1, H = bh / s1;
+    setZoom(lvl, s1, p.x - fx * W + W / 2, p.y - fy * H + H / 2);
+  }, { passive: false });
+  // Two fingers on the plan: pinch to zoom and drag to move around. One finger on an empty part of a zoomed-in
+  // plan moves it too (in Move and Edit, one finger on a room still moves or edits the room).
+  $('#skBody').addEventListener('pointerdown', e => {
+    const sv = e.target.closest('svg.sk-plan'); if (!sv || e.pointerType === 'mouse') return;
+    touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (touches.size === 2) {
+      if (drag) cancelDrag();
+      const [a, b] = [...touches.values()], lvl = sv.dataset.level, z = zoom[lvl] || { s: 1 };
+      const mid = { clientX: (a.x + b.x) / 2, clientY: (a.y + b.y) / 2 }, p = svgPoint(sv, mid);
+      pinch = { sv, lvl, d0: Math.hypot(a.x - b.x, a.y - b.y) || 1, s0: z.s, p, rect: sv.getBoundingClientRect() };
+      pan = null; e.stopImmediatePropagation(); e.preventDefault(); return;
+    }
+    const z = zoom[sv.dataset.level];
+    if (z && z.s > 1.01 && !e.target.closest('[data-room]') || (z && z.s > 1.01 && !arrange && !editing)) {
+      pan = { sv, lvl: sv.dataset.level, x: e.clientX, y: e.clientY, cx: z.cx, cy: z.cy, rect: sv.getBoundingClientRect() };
+      e.stopImmediatePropagation(); e.preventDefault();
+    }
+  }, true);
+  window.addEventListener('pointermove', e => {
+    if (touches.has(e.pointerId)) touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (pinch && touches.size >= 2) {
+      const [a, b] = [...touches.values()], d = Math.hypot(a.x - b.x, a.y - b.y), s1 = Math.max(1, Math.min(12, pinch.s0 * d / pinch.d0));
+      const fx = ((a.x + b.x) / 2 - pinch.rect.left) / pinch.rect.width, fy = ((a.y + b.y) / 2 - pinch.rect.top) / pinch.rect.height;
+      const [, , bw, bh] = baseVB(levelLay(pinch.lvl)), W = bw / s1, H = bh / s1;
+      setZoom(pinch.lvl, s1, pinch.p.x - fx * W + W / 2, pinch.p.y - fy * H + H / 2);
+    } else if (pan) {
+      const z = zoom[pan.lvl]; if (!z) return;
+      const [, , bw, bh] = baseVB(levelLay(pan.lvl)), k = (bw / z.s) / pan.rect.width;
+      setZoom(pan.lvl, z.s, pan.cx - (e.clientX - pan.x) * k, pan.cy - (e.clientY - pan.y) * k);
+    }
+  }, true);
+  const endTouch = e => { touches.delete(e.pointerId); if (touches.size < 2) pinch = null; if (!touches.size) pan = null; };
+  window.addEventListener('pointerup', endTouch, true);
+  window.addEventListener('pointercancel', endTouch, true);
+  // a second finger landing mid-drag means zoom: put back whatever the first finger moved
+  function cancelDrag() {
+    const d = drag; drag = null; if (!d) return;
+    if (d.corner != null) d.r.edit.poly[d.corner] = d.start;
+    else if (d.wallMove != null) d.restore();
+    else if (d.r && d.r.place) { d.r.place.dx = d.dx; d.r.place.dy = d.dy; }
+    render();
+  }
+
   // ---------- moving rooms by hand ----------
   const levelRooms = lvl => rooms(claim()).filter(r => (r.level || 'Main Level') === lvl);
   // Before the first move on a level, pin every room where it's drawn now, so moving one doesn't shift the others.
@@ -5067,17 +5164,36 @@ window.TRACKER_CONFIG = {
       else if (t.r.place.base == null) t.r.place.base = t.base;
     }
   }
+  // Snapping a moved room: its walls line up with the other rooms' walls (an outside wall continuing straight on,
+  // or two walls back to back one wall-thickness apart), and its corners line up with theirs.
+  const WALL_T = 0.12;
   function snap(lvl, r) {
     const lay = layout(levelRooms(lvl)), me = lay.items.find(t => t.r === r); if (!me) return;
     const others = lay.items.filter(t => t !== me); if (!others.length) return;
-    const best = axis => {
-      const [a0, a1] = axis ? ['y0', 'y1'] : ['x0', 'x1']; let d = null;
-      for (const o of others) for (const e of [o.box[a0], o.box[a1]]) for (const m of [me.box[a0], me.box[a1]]) for (const gap of [0, 0.13, -0.13]) {
-        const diff = e + gap - m; if (Math.abs(diff) < 0.25 && (d === null || Math.abs(diff) < Math.abs(d))) d = diff;
+    const dir = w => { const dx = Math.abs(w.b[0] - w.a[0]), dy = Math.abs(w.b[1] - w.a[1]); return dy < dx * 0.09 ? 'h' : dx < dy * 0.09 ? 'v' : null; };
+    const cand = { x: [], y: [] };
+    for (const mw of me.walls) {
+      const md = dir(mw); if (!md) continue;
+      for (const o of others) for (const ow of o.walls) {
+        if (dir(ow) !== md) continue;
+        // along = the axis the walls run on, across = the axis between them
+        const [al, ac] = md === 'h' ? [0, 1] : [1, 0];
+        const m0 = Math.min(mw.a[al], mw.b[al]), m1 = Math.max(mw.a[al], mw.b[al]), o0 = Math.min(ow.a[al], ow.b[al]), o1 = Math.max(ow.a[al], ow.b[al]);
+        const sep = Math.max(m0, o0) - Math.min(m1, o1);           // < 0: the walls overlap side by side
+        if (sep > 1.0) continue;   // too far apart along the wall
+        const d = (ow.a[ac] + ow.b[ac]) / 2 - (mw.a[ac] + mw.b[ac]) / 2;
+        const across = md === 'h' ? cand.y : cand.x, along = md === 'h' ? cand.x : cand.y;
+        // side by side: one shared wall (a wall's thickness apart); end to end: one straight wall
+        if (sep < -0.3) across.push(d + WALL_T, d - WALL_T); else across.push(d);
+        for (const e of [o0, o1]) for (const f of [m0, m1]) along.push(e - f);
       }
-      return d || 0;
-    };
-    r.place.dx += best(0); r.place.dy += best(1);
+    }
+    for (const o of others) {   // outer edges too, for rooms without straight walls
+      cand.x.push(o.box.x0 - me.box.x0, o.box.x1 - me.box.x1, o.box.x1 - me.box.x0, o.box.x0 - me.box.x1);
+      cand.y.push(o.box.y0 - me.box.y0, o.box.y1 - me.box.y1, o.box.y1 - me.box.y0, o.box.y0 - me.box.y1);
+    }
+    const best = list => list.reduce((b, d) => Math.abs(d) < 0.3 && (b === null || Math.abs(d) < Math.abs(b)) ? d : b, null) || 0;
+    r.place.dx += best(cand.x); r.place.dy += best(cand.y);
   }
   let drag = null;
   $('#skBody').addEventListener('pointerdown', e => {
@@ -5097,11 +5213,11 @@ window.TRACKER_CONFIG = {
     const p = new DOMPoint(e.clientX, e.clientY).matrixTransform(drag.inv), mx = p.x - drag.at.x, my = p.y - drag.at.y;
     if (!drag.moved && Math.hypot(mx, my) < 0.05) return;
     drag.moved = true;
-    if (drag.corner != null) cornerMove(mx, my); else { drag.r.place.dx = drag.dx + mx; drag.r.place.dy = drag.dy + my; snap(drag.lvl, drag.r); }
+    if (drag.wallMove != null) { const d = mx * drag.n[0] + my * drag.n[1]; moveWall(drag.r, drag.wallMove, d - drag.applied); drag.applied = d; } else if (drag.corner != null) cornerMove(mx, my); else { drag.r.place.dx = drag.dx + mx; drag.r.place.dy = drag.dy + my; snap(drag.lvl, drag.r); }
     const html = svg(layout(levelRooms(drag.lvl)), drag.lvl, selId, drag.vb, editing);
     drag.sv.outerHTML = html; drag.sv = $('#skBody').querySelector(`svg.sk-plan[data-level="${CSS.escape(drag.lvl)}"]`);
   });
-  window.addEventListener('pointerup', () => { if (!drag) return; const d = drag; drag = null; if (d.corner != null && !d.moved) { removeCorner(d.r, d.corner) || undo.pop(); return; } if (d.corner != null) syncContents(claim()); save(); render(); });
+  window.addEventListener('pointerup', () => { if (!drag) return; const d = drag; drag = null; if (d.corner != null && !d.moved) { removeCorner(d.r, d.corner) || undo.pop(); return; } if (d.wallMove != null && !d.moved) { undo.pop(); return; } if (d.corner != null) syncContents(claim()); save(); render(); });
   $('#skMove').addEventListener('click', () => { arrange = !arrange; editing = false; joining = false; joinFirst = null; addKind = null; if (!arrange) selId = null; render(); });
   $('#skBody').addEventListener('click', e => {
     const b = e.target.closest('[data-turn]');
@@ -5167,6 +5283,96 @@ window.TRACKER_CONFIG = {
   $('#skBody').addEventListener('click', e => {
     if (e.target.closest('[data-join]')) { joining = true; joinFirst = null; render(); }
     if (e.target.closest('[data-joincancel]')) { joining = false; joinFirst = null; render(); }
+  });
+
+  // ---------- the selected wall or door/window (like Xactimate's wall and opening properties) ----------
+  const edgePts = (r, i) => edgesOf(r)[i];
+  const itemIndex = (r, kind, i) => { const g = geom(r)[kind + 's'][i]; return g ? (r.edit[kind + 's'] || []).findIndex(d => d.e === g.e && d.t === g.t) : -1; };
+  function selPanel(r) {
+    if (!r || !r.edit || !selEl) return '';
+    if (selEl.kind === 'wall') {
+      const E = edgesOf(r); if (!E[selEl.i]) return '';
+      const [a, b] = E[selEl.i], L = Math.hypot(b[0] - a[0], b[1] - a[1]), inside = selEl.i >= r.edit.poly.length;
+      const missing = (r.edit.missing || []).includes(selEl.i);
+      return `<div class="sk-panel"><b class="small">${inside ? 'Inside wall' : 'Wall'} ${selEl.i + 1}</b>
+        <label class="small">Length <input type="text" data-wf="len" value="${esc(ftIn(L))}" ${inside ? 'disabled' : ''}></label>
+        <label class="small">Move <input type="text" data-wf="move" placeholder="6&quot; or -6&quot;"> <span class="muted">(+ out, − in)</span></label>
+        <label class="small"><input type="checkbox" data-wf="missing" ${missing ? 'checked' : ''}> Missing wall (open to next room)</label>
+        ${inside ? '' : '<button type="button" class="btn small" data-wact="split">✂ Split wall</button>'}
+        <button type="button" class="btn small" data-wact="door">＋ Door here</button><button type="button" class="btn small" data-wact="window">＋ Window here</button><button type="button" class="btn small" data-wact="opening">＋ Opening here</button>
+        ${inside ? '<button type="button" class="btn small" data-wact="del">🗑 Delete wall</button>' : ''}
+        <button type="button" class="btn small" data-wact="close">Done</button>
+        <span class="small muted">or drag the blue dot to move the wall</span></div>`;
+    }
+    const j = itemIndex(r, selEl.kind, selEl.i); if (j < 0) return '';
+    const d = r.edit[selEl.kind + 's'][j], [a, b] = edgePts(r, d.e) || [[0, 0], [0, 0]], L = Math.hypot(b[0] - a[0], b[1] - a[1]);
+    const from = Math.max(0, d.t * L - d.w / 2);
+    return `<div class="sk-panel"><b class="small">${selEl.kind[0].toUpperCase() + selEl.kind.slice(1)}</b>
+      <label class="small">Type <select data-df="type">${['door', 'window', 'opening'].map(k => `<option value="${k}" ${k === selEl.kind ? 'selected' : ''}>${k[0].toUpperCase() + k.slice(1)}</option>`).join('')}</select></label>
+      <label class="small">Width <input type="text" data-df="w" value="${esc(ftIn(d.w))}"></label>
+      <label class="small">Height <input type="text" data-df="h" value="${esc(ftIn(d.h || 2.03))}"></label>
+      <label class="small">From corner <input type="text" data-df="from" value="${esc(ftIn(from))}"></label>
+      <button type="button" class="btn small" data-dact="del">🗑 Delete</button>
+      <button type="button" class="btn small" data-wact="close">Done</button></div>`;
+  }
+  // Changing the shape (split a wall, remove a corner) renumbers walls: doors, windows, openings and missing
+  // walls are put back on whichever wall they sit on afterwards.
+  function reshape(r, change) {
+    const E = r.edit, g = geom(r), keep = {}, mid = (a, b) => [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+    for (const k of ['doors', 'windows', 'openings']) keep[k] = g[k].map(d => ({ ...d, m: mid(d.a, d.b) }));
+    const missMids = (E.missing || []).map(i => { const w = g.walls[i]; return w && mid(w.a, w.b); }).filter(Boolean);
+    change();
+    const edges = edgesOf(r);
+    for (const k of ['doors', 'windows', 'openings']) E[k] = keep[k].map(d => { const ne = nearestSeg(edges, d.m); return { e: ne.e, t: ne.t, w: d.w, h: d.h, y: d.y, open: d.open }; });
+    E.missing = [...new Set(missMids.map(m => nearestSeg(edges, m)).filter(ne => ne.d < 0.05).map(ne => ne.e))];
+  }
+  const outward = (r, i) => {
+    const [a, b] = edgesOf(r)[i], L = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1; let n = [-(b[1] - a[1]) / L, (b[0] - a[0]) / L];
+    const c = centroid(r.edit.poly), m = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2]; if ((m[0] - c[0]) * n[0] + (m[1] - c[1]) * n[1] < 0) n = [-n[0], -n[1]];
+    return n;
+  };
+  // Move a whole wall in or out; the walls on either side stretch with it (Xactimate's wall drag).
+  function moveWall(r, i, d) {
+    const n = outward(r, i), E = r.edit, np = E.poly.length;
+    if (i < np) { for (const j of [i, (i + 1) % np]) E.poly[j] = [E.poly[j][0] + n[0] * d, E.poly[j][1] + n[1] * d]; }
+    else { const w = E.inner[i - np]; w.a = [w.a[0] + n[0] * d, w.a[1] + n[1] * d]; w.b = [w.b[0] + n[0] * d, w.b[1] + n[1] * d]; }
+  }
+  $('#skBody').addEventListener('change', e => {
+    const r = rooms(claim()).find(x => x.id === selId); if (!r || !r.edit || !selEl) return;
+    const wf = e.target.dataset.wf, df = e.target.dataset.df; if (!wf && !df) return;
+    snapshot(r);
+    if (wf === 'len') { const L = parseLen(e.target.value); if (L > 0.1) setLength(r, selEl.i, L); else { undo.pop(); status('<span class="stale-warn">Type a length like 12\' 6"</span>'); return; } }
+    if (wf === 'move') { const v = String(e.target.value).trim(), neg = /^-/.test(v), L = parseLen(v.replace(/^[-+]/, '')); if (L) moveWall(r, selEl.i, neg ? -L : L); else { undo.pop(); return; } }
+    if (wf === 'missing') { const m = new Set(r.edit.missing || []); e.target.checked ? m.add(selEl.i) : m.delete(selEl.i); r.edit.missing = [...m]; }
+    if (df) {
+      const list = r.edit[selEl.kind + 's'], j = itemIndex(r, selEl.kind, selEl.i), d = list[j]; if (!d) { undo.pop(); return; }
+      const [a, b] = edgePts(r, d.e), L = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1;
+      if (df === 'type') { list.splice(j, 1); const to = e.target.value; (r.edit[to + 's'] = r.edit[to + 's'] || []).push(d); selEl = { kind: to, i: geom(r)[to + 's'].findIndex(x => x.e === d.e && x.t === d.t) }; }
+      if (df === 'w') { const v = parseLen(e.target.value); if (v) { const from = d.t * L - d.w / 2; d.w = v; d.t = Math.min(1, (from + v / 2) / L); } }
+      if (df === 'h') { const v = parseLen(e.target.value); if (v) d.h = v; }
+      if (df === 'from') { const v = parseLen(e.target.value); if (v != null) d.t = Math.min(1, Math.max(0, (v + d.w / 2) / L)); }
+    }
+    save(); render();
+  });
+  $('#skBody').addEventListener('click', e => {
+    const a = e.target.closest('[data-wact], [data-dact]'); if (!a) return;
+    const r = rooms(claim()).find(x => x.id === selId); if (!r || !r.edit) return;
+    const act = a.dataset.wact || a.dataset.dact;
+    if (act === 'close') { selEl = null; render(); return; }
+    snapshot(r);
+    if (a.dataset.dact === 'del') { const j = itemIndex(r, selEl.kind, selEl.i); r.edit[selEl.kind + 's'].splice(j, 1); selEl = null; }
+    else if (act === 'split') { const i = selEl.i; reshape(r, () => { const P = r.edit.poly, b = P[(i + 1) % P.length]; P.splice(i + 1, 0, [(P[i][0] + b[0]) / 2, (P[i][1] + b[1]) / 2]); }); selEl = null; status('✓ Wall split: drag the new orange corner, or tap one of the two walls to move it.'); }
+    else if (['door', 'window', 'opening'].includes(act)) {
+      const w = { door: 0.81, window: 0.91, opening: 0.91 }[act];
+      (r.edit[act + 's'] = r.edit[act + 's'] || []).push({ e: selEl.i, t: 0.5, w, h: act === 'window' ? 1.2 : 2.03 });
+      selEl = { kind: act, i: geom(r)[act + 's'].length - 1 };
+    } else if (act === 'del') {
+      const num = selEl.i; r.edit.inner.splice(num - r.edit.poly.length, 1);
+      for (const k of ['doors', 'windows', 'openings']) r.edit[k] = (r.edit[k] || []).filter(d => d.e !== num).map(d => d.e > num ? { ...d, e: d.e - 1 } : d);
+      r.edit.missing = (r.edit.missing || []).filter(m => m !== num).map(m => m > num ? m - 1 : m);
+      selEl = null;
+    }
+    save(); render();
   });
 
   // ---------- editing a room's shape ----------
@@ -5246,8 +5452,14 @@ window.TRACKER_CONFIG = {
   function editDown(e) {
     const el = e.target.closest('[data-room]'), sv = e.target.closest('svg.sk-plan'); if (!el || !sv) return;
     const lvl = sv.dataset.level, r = levelRooms(lvl).find(x => x.id === el.dataset.room); if (!r) return;
-    if (r.id !== selId) { e.preventDefault(); selId = r.id; addKind = null; bake(r); save(); render(); return; }
+    if (r.id !== selId) { e.preventDefault(); selId = r.id; selEl = null; addKind = null; bake(r); save(); render(); return; }
     const tag = el.dataset.tag || '';
+    if (tag.startsWith('wmove-')) {
+      e.preventDefault(); snapshot(r);
+      const i = +tag.slice(6), saved = JSON.stringify(r.edit);
+      drag = { lvl, r, wallMove: i, n: outward(r, i), applied: 0, restore: () => { r.edit = JSON.parse(saved); }, inv: sv.getScreenCTM().inverse(), at: svgPoint(sv, e), vb: sv.getAttribute('viewBox'), moved: false, sv };
+      return;
+    }
     if (tag.startsWith('corner-')) {
       e.preventDefault(); snapshot(r);
       const i = +tag.slice(7), at = svgPoint(sv, e);
@@ -5258,11 +5470,7 @@ window.TRACKER_CONFIG = {
   function removeCorner(r, i) {
     const E = r.edit; if (!E || E.poly.length <= 3) return false;
     if (!confirm('Remove this corner? The walls on either side join into one.')) return false;
-    const g = geom(r), keep = {};
-    for (const k of ['doors', 'windows', 'openings']) keep[k] = g[k].map(d => ({ ...d, m: [(d.a[0] + d.b[0]) / 2, (d.a[1] + d.b[1]) / 2] }));
-    E.poly.splice(i, 1);
-    const edges = E.poly.map((a, j) => [a, E.poly[(j + 1) % E.poly.length]]).concat((E.inner || []).map(w => [w.a, w.b]));
-    for (const k of ['doors', 'windows', 'openings']) E[k] = keep[k].map(d => { const ne = nearestSeg(edges, d.m); return { e: ne.e, t: ne.t, w: d.w, h: d.h, y: d.y, open: d.open }; });
+    reshape(r, () => E.poly.splice(i, 1)); selEl = null;
     save(); render(); status('✓ Corner removed. ↶ Undo to put it back.');
     return true;
   }
@@ -5325,6 +5533,8 @@ window.TRACKER_CONFIG = {
       r.edit[addKind + 's'].push({ e: num, t: kind === 'len' ? 0.5 : ne.t, w, h: addKind === 'window' ? 1.2 : 2.03 });
       addKind = null; save(); render(); return;
     }
+    if (kind === 'len' || kind === 'wall') { selEl = { kind: 'wall', i: num }; render(); return; }
+    if (['door', 'window', 'opening'].includes(kind)) { selEl = { kind, i: num }; render(); return; }
     if ((kind === 'len' || kind === 'wall') && num >= r.edit.poly.length) {
       // an inside wall: remove it (doors on it go with it)
       if (!confirm('Remove this inside wall?')) return;
@@ -5357,7 +5567,7 @@ window.TRACKER_CONFIG = {
     const ad = e.target.closest('[data-add]'); if (ad) { addKind = addKind === ad.dataset.add ? null : ad.dataset.add; wallStart = null; render(); return; }
     if (e.target.closest('[data-undo]')) {
       const u = undo.pop(); if (!u) return; const x = rooms(claim()).find(y => y.id === u.id); if (!x) return;
-      const ed = JSON.parse(u.edit), pl = JSON.parse(u.place); if (ed) x.edit = ed; else delete x.edit; if (pl) x.place = pl; else delete x.place;
+      const ed = JSON.parse(u.edit), pl = JSON.parse(u.place); if (ed) x.edit = ed; else delete x.edit; if (pl) x.place = pl; else delete x.place; selEl = null;
       syncContents(claim()); save(); render(); return;
     }
     if (e.target.closest('[data-square]') && r && r.edit) {
@@ -5382,7 +5592,7 @@ window.TRACKER_CONFIG = {
       status(v > 0 ? `✓ Water line set. ${n} item${n === 1 ? '' : 's'} on the contents list sit below a water line.` : 'Water line cleared.');
     }
   });
-  $('#skEdit').addEventListener('click', () => { editing = !editing; arrange = false; addKind = null; if (!editing) selId = null; render(); });
+  $('#skEdit').addEventListener('click', () => { selEl = null; editing = !editing; arrange = false; addKind = null; if (!editing) selId = null; render(); });
 
   // ---------- contents found by the scanner ----------
   const itemSummary = objs => { const n = {}; objs.forEach(o => { const k = (ITEM[o.type] && ITEM[o.type].short) || o.type; n[k] = (n[k] || 0) + 1; }); return Object.entries(n).map(([k, v]) => v > 1 ? `${k} ×${v}` : k).join(', '); };
