@@ -2820,7 +2820,7 @@ $('#textCopy').addEventListener('click', async () => {
 // ---------- settings ----------
 ['sheetFirm', 'sheetAddress'].forEach(id => $('#' + id).addEventListener('input', e => { S()[id] = e.target.value; clearTimeout(renderSettings.t); renderSettings.t = setTimeout(save, 600); }));
 // Version: bump together with CACHE in sw.js on every release.
-const APP_VERSION = 53; window.APP_VERSION = APP_VERSION;
+const APP_VERSION = 54; window.APP_VERSION = APP_VERSION;
 $('#appVersion').textContent = APP_VERSION;
 // Check for update: fetch the newest page past any saved copy (the web host lets devices reuse a page for
 // up to 10 minutes), then reload if it's newer.
@@ -4900,6 +4900,8 @@ window.TRACKER_CONFIG = {
 (() => {
   const CAP = window.Capacitor;
   const IOS = !!(CAP && CAP.isNativePlatform && CAP.isNativePlatform() && CAP.getPlatform && CAP.getPlatform() === 'ios' && CAP.nativePromise);
+  // an iPad or iPhone in Safari (not the app): iPads report themselves as Macs, so also check for touch
+  const APPLE_WEB = !IOS && (/iPad|iPhone|iPod/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1));
   const N = (m, o = {}) => CAP.nativePromise('TrackerNative', m, o);
   const JSPDF_URL = 'https://cdn.jsdelivr.net/npm/jspdf@4.2.1/dist/jspdf.umd.min.js';
   const LEVELS = ['Basement', 'Main Level', 'Upper Level', 'Attic', 'Crawlspace', 'Garage'];
@@ -5191,7 +5193,7 @@ window.TRACKER_CONFIG = {
             <label class="small"><input type="checkbox" id="skRec" ${opt('record') ? 'checked' : ''}> 🎥 Record a video of the scan (saved to the Photos app)</label></div>
           <div class="small muted" style="margin-top:6px">Stand in the doorway, tap Scan, and slowly walk the room pointing the iPad at the walls. Tap Done, then Save room. Scan the rooms one after another without closing the app and they line up on the plan. Tap the white 📷 button any time to take a photo; photos go to this claim's Photos, labeled with the room.
           <br><b>✋ Pick walls</b> measures a room your way: aim the circle at each wall in turn around the room and tap Add wall; doors and windows by tapping each side.</div></div>`
-      : `<div class="small muted" style="margin-bottom:10px">${IOS ? 'This iPad has no LiDAR scanner, so it can\'t scan rooms.' : 'Scanning needs the Claim Tracker app on a LiDAR iPad (scans show up here).'} You can sketch here by adding rooms by their size below.</div>`;
+      : `<div class="small muted" style="margin-bottom:10px">${IOS ? 'This iPad has no LiDAR scanner, so it can\'t scan rooms.' : APPLE_WEB ? '<b>To scan rooms with the LiDAR, open this claim in the Claim Tracker app</b> (installed from TestFlight). Here in Safari you can\'t use the scanner.' : 'Scanning needs the Claim Tracker app on a LiDAR iPad (scans show up here).'} You can sketch here by adding rooms by their size below.</div>`;
     $('#skScanBox').insertAdjacentHTML('beforeend', `<details class="box" id="skAddBox" style="margin-bottom:10px" ${!list.length && !canScan ? 'open' : ''}><summary style="cursor:pointer"><b>＋ Add a room</b> <span class="small muted">by its size: works on any phone or computer</span></summary>
       <div class="row" style="margin:8px 0 0;gap:8px;flex-wrap:wrap;align-items:flex-end">
         <label class="small">Room <input id="arName" placeholder="Kitchen" style="width:140px"></label>
