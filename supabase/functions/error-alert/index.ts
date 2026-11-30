@@ -68,8 +68,8 @@ Deno.serve(async (req) => {
   const app0 = String(e.platform || '').split(' · ')[0] || 'unknown device';
   let issueNote = '';
   if (Deno.env.get('GITHUB_TOKEN')) {
-    try { const n = await fileIssue(e, app0); issueNote = `GitHub issue #${n}`; } catch (err) { console.error('GitHub issue', err); }
-  }
+    try { const n = await fileIssue(e, app0); issueNote = `GitHub issue #${n}`; } catch (err) { console.error('GitHub issue', err); issueNote = `GitHub issue failed: ${String((err as Error).message || err).slice(0, 300)}`; }
+  } else issueNote = 'No GitHub issue (GITHUB_TOKEN secret not set).';
 
   if (!Deno.env.get('RESEND_API_KEY') || !Deno.env.get('ALERT_EMAIL')) return new Response('No email set up. ' + issueNote, { status: 200 });
 
@@ -95,6 +95,6 @@ Deno.serve(async (req) => {
     headers: { Authorization: `Bearer ${Deno.env.get('RESEND_API_KEY')}`, 'Content-Type': 'application/json' },
     body: JSON.stringify({ from: 'Claim Tracker <onboarding@resend.dev>', to: [Deno.env.get('ALERT_EMAIL')], subject, html }),
   });
-  if (!r.ok) { console.error('Resend', r.status, await r.text()); return new Response('Email failed', { status: 502 }); }
+  if (!r.ok) { const why = await r.text(); console.error('Resend', r.status, why); return new Response(`Email failed (Resend ${r.status}: ${why.slice(0, 300)}). ${issueNote}`, { status: 502 }); }
   return new Response('Emailed. ' + issueNote, { status: 200 });
 });
