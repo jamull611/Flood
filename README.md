@@ -244,6 +244,10 @@ no claim photos are stored in the repository.
 
 ## Error reports
 
+**Email alerts** (optional): `supabase/functions/error-alert/index.ts` emails you when a report comes in (at most
+one email per 15 minutes). Setup steps are at the top of that file: a free Resend account, three Edge Function
+secrets, deploy the function, and a database webhook on `app_errors`.
+
 Run `supabase/4-errors.sql` once (SQL Editor). After that, crashes, sync failures and scan/labeling failures from
 every device are sent to the `app_errors` table with the tracker version and the device. The app can only add
 reports, not read them. To read them, run in the SQL Editor:
