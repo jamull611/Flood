@@ -15,7 +15,8 @@
 //   3b. For the GitHub issues: github.com/settings/personal-access-tokens > Generate new token (fine-grained),
 //       repository access: only jamull611/Flood, permissions: Issues = Read and write. Add it as the secret
 //       GITHUB_TOKEN. (Without it, only the email is sent.)
-//   4. Database > Webhooks > Create a new hook: name "error-alert", table app_errors, event Insert,
+//   4. Run supabase/5-error-alert-hook.sql (with your ALERT_SECRET word in it), or by hand: Integrations > Database
+//      Webhooks > Create a new hook: name "error-alert", table app_errors, event Insert,
 //      type "Supabase Edge Functions", function error-alert, and add an HTTP header
 //      x-alert-secret = the same word as ALERT_SECRET. Create.
 import { createClient } from 'npm:@supabase/supabase-js@2.57.4';
