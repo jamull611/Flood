@@ -14,8 +14,10 @@ create table if not exists public.app_errors (
   platform  text check (char_length(platform) <= 200),     -- browser / Android app / iPad app, and the device
   kind      text check (char_length(kind) <= 40),          -- error, promise, sync, scan, pick-walls, labels
   message   text check (char_length(message) <= 1000),
-  detail    jsonb check (pg_column_size(detail) < 8000)
+  detail    jsonb check (pg_column_size(detail) < 8000),
+  emailed_at timestamptz                                   -- set by the error-alert function when it emails you
 );
+alter table public.app_errors add column if not exists emailed_at timestamptz;
 create index if not exists app_errors_at on public.app_errors (at desc);
 
 alter table public.app_errors enable row level security;

@@ -73,10 +73,10 @@ Deno.serve(async (req) => {
 
   if (!Deno.env.get('RESEND_API_KEY') || !Deno.env.get('ALERT_EMAIL')) return new Response('No email set up. ' + issueNote, { status: 200 });
 
-  // One email per 15 minutes: skip if another report came in during the 15 minutes before this one.
+  // One email per 15 minutes: skip if an alert email actually went out in the last 15 minutes.
   const since = new Date(Date.parse(String(e.at)) - 15 * 60000).toISOString();
-  const { count: before } = await admin.from('app_errors').select('id', { count: 'exact', head: true }).gte('at', since).lt('id', e.id as number);
-  if ((before ?? 0) > 0) return new Response('Already emailed recently. ' + issueNote, { status: 200 });
+  const { count: before } = await admin.from('app_errors').select('id', { count: 'exact', head: true }).gte('emailed_at', since);
+  if ((before ?? 0) > 0) return new Response('Already emailed in the last 15 minutes. ' + issueNote, { status: 200 });
 
   let who = 'a device that isn\'t signed in';
   if (e.user_id) { const { data } = await admin.auth.admin.getUserById(String(e.user_id)); if (data?.user?.email) who = data.user.email; }
@@ -96,5 +96,6 @@ Deno.serve(async (req) => {
     body: JSON.stringify({ from: 'Claim Tracker <onboarding@resend.dev>', to: [String(Deno.env.get('ALERT_EMAIL')).trim().toLowerCase()], subject, html }),
   });
   if (!r.ok) { const why = await r.text(); console.error('Resend', r.status, why); return new Response(`Email failed (Resend ${r.status}: ${why.slice(0, 300)}). ${issueNote}`, { status: 502 }); }
+  await admin.from('app_errors').update({ emailed_at: new Date().toISOString() }).eq('id', e.id as number);
   return new Response('Emailed. ' + issueNote, { status: 200 });
 });
