@@ -93,7 +93,7 @@ Deno.serve(async (req) => {
   const r = await fetch('https://api.resend.com/emails', {
     method: 'POST',
     headers: { Authorization: `Bearer ${Deno.env.get('RESEND_API_KEY')}`, 'Content-Type': 'application/json' },
-    body: JSON.stringify({ from: 'Claim Tracker <onboarding@resend.dev>', to: [Deno.env.get('ALERT_EMAIL')], subject, html }),
+    body: JSON.stringify({ from: 'Claim Tracker <onboarding@resend.dev>', to: [String(Deno.env.get('ALERT_EMAIL')).trim().toLowerCase()], subject, html }),
   });
   if (!r.ok) { const why = await r.text(); console.error('Resend', r.status, why); return new Response(`Email failed (Resend ${r.status}: ${why.slice(0, 300)}). ${issueNote}`, { status: 502 }); }
   return new Response('Emailed. ' + issueNote, { status: 200 });
