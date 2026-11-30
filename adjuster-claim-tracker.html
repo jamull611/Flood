@@ -2820,7 +2820,7 @@ $('#textCopy').addEventListener('click', async () => {
 // ---------- settings ----------
 ['sheetFirm', 'sheetAddress'].forEach(id => $('#' + id).addEventListener('input', e => { S()[id] = e.target.value; clearTimeout(renderSettings.t); renderSettings.t = setTimeout(save, 600); }));
 // Version: bump together with CACHE in sw.js on every release.
-const APP_VERSION = 52; window.APP_VERSION = APP_VERSION;
+const APP_VERSION = 53; window.APP_VERSION = APP_VERSION;
 $('#appVersion').textContent = APP_VERSION;
 // Check for update: fetch the newest page past any saved copy (the web host lets devices reuse a page for
 // up to 10 minutes), then reload if it's newer.
@@ -5191,7 +5191,16 @@ window.TRACKER_CONFIG = {
             <label class="small"><input type="checkbox" id="skRec" ${opt('record') ? 'checked' : ''}> 🎥 Record a video of the scan (saved to the Photos app)</label></div>
           <div class="small muted" style="margin-top:6px">Stand in the doorway, tap Scan, and slowly walk the room pointing the iPad at the walls. Tap Done, then Save room. Scan the rooms one after another without closing the app and they line up on the plan. Tap the white 📷 button any time to take a photo; photos go to this claim's Photos, labeled with the room.
           <br><b>✋ Pick walls</b> measures a room your way: aim the circle at each wall in turn around the room and tap Add wall; doors and windows by tapping each side.</div></div>`
-      : `<div class="small muted" style="margin-bottom:10px">${IOS ? 'This iPad has no LiDAR scanner, so it can\'t scan rooms. Scans made on a LiDAR iPad show up here.' : 'Rooms are scanned with the Claim Tracker app on your LiDAR iPad. Scans sync here, where you can see the floor plan and print it.'}</div>`;
+      : `<div class="small muted" style="margin-bottom:10px">${IOS ? 'This iPad has no LiDAR scanner, so it can\'t scan rooms.' : 'Scanning needs the Claim Tracker app on a LiDAR iPad (scans show up here).'} You can sketch here by adding rooms by their size below.</div>`;
+    $('#skScanBox').insertAdjacentHTML('beforeend', `<details class="box" id="skAddBox" style="margin-bottom:10px" ${!list.length && !canScan ? 'open' : ''}><summary style="cursor:pointer"><b>＋ Add a room</b> <span class="small muted">by its size: works on any phone or computer</span></summary>
+      <div class="row" style="margin:8px 0 0;gap:8px;flex-wrap:wrap;align-items:flex-end">
+        <label class="small">Room <input id="arName" placeholder="Kitchen" style="width:140px"></label>
+        <label class="small">Level <select id="arLevel">${[...new Set([...LEVELS, ...list.map(r => r.level)])].map(l => `<option ${l === lastLevel() ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select></label>
+        <label class="small">Length <input id="arLen" placeholder="14' 0&quot;" inputmode="decimal" style="width:84px"></label>
+        <label class="small">Width <input id="arWid" placeholder="12' 6&quot;" inputmode="decimal" style="width:84px"></label>
+        <label class="small">Ceiling <input id="arH" value="8'" inputmode="decimal" style="width:64px"></label>
+        <button type="button" class="btn primary" id="arAdd">＋ Add room</button></div>
+      <div class="small muted" style="margin-top:6px">Type feet and inches like 14' 6" (or 14.5). The room is drawn beside the others; then use ✏️ Edit rooms to shape it (drag corners, split walls, add doors and windows) and ✥ Move rooms → 🚪 Join at a door to put it in place.</div></details>`);
     $('#skPdf').disabled = $('#skRooms').disabled = $('#skMove').disabled = $('#skEdit').disabled = !list.length;
     if (!list.length) arrange = editing = false;
     dlg.classList.toggle('arranging', arrange); dlg.classList.toggle('editing', editing);
@@ -5218,7 +5227,7 @@ window.TRACKER_CONFIG = {
         <button type="button" class="btn small" data-turn="flip">Put back where scanned</button>` : ''}
       <button type="button" class="btn small" data-resetlevel>Undo all moves on this level</button></div>`;
     const lv = byLevel(c);
-    $('#skBody').innerHTML = !list.length ? '<p class="muted">No rooms scanned yet.</p>' : tools + lv.map(([lvl, rs]) => {
+    $('#skBody').innerHTML = !list.length ? '<p class="muted">No rooms yet. Scan one on the iPad, or add one by its size above.</p>' : tools + lv.map(([lvl, rs]) => {
       const tot = rs.reduce((a, r) => { const m = metrics(r); a.floor += m.floor; a.walls += m.walls; a.perim += m.perim; return a; }, { floor: 0, walls: 0, perim: 0 });
       const wl = ((c.sketch.water || {})[lvl]) || '';
       return `<div class="row" style="margin:14px 0 6px;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px"><h4 style="margin:0">${esc(lvl)} <span class="count">${rs.length} room${rs.length === 1 ? '' : 's'} · ${n0(tot.floor)} SF</span></h4>
@@ -5230,7 +5239,7 @@ window.TRACKER_CONFIG = {
         ${rs.map(r => { const m = metrics(r); return `<tr><td>${esc(r.name || 'Room')}</td><td>${n0(m.floor)}</td><td>${n0(m.walls)}</td><td>${n0(m.ceiling)}</td><td>${n0(m.perim)}</td><td>${m.height ? ftIn(m.height) : ''}</td><td>${m.doors}</td><td>${m.windows}</td></tr>`; }).join('')}
         <tr><td><b>Total</b></td><td><b>${n0(tot.floor)}</b></td><td><b>${n0(tot.walls)}</b></td><td><b>${n0(tot.floor)}</b></td><td><b>${n0(tot.perim)}</b></td><td></td><td></td><td></td></tr></tbody></table></div>
         ${rs.map(r => `<div class="sk-room" data-id="${esc(r.id)}"><input data-f="name" value="${esc(r.name || '')}" placeholder="Room name"><select data-f="level">${[...new Set([...LEVELS, r.level])].map(l => `<option ${l === r.level ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select><button type="button" class="btn icon small" data-del title="Delete this room">✕</button>
-          <div class="sk-m small muted">Scanned ${esc(new Date(r.scannedAt).toLocaleDateString())}${r.edit ? ' · edited' : ''} · ${geom(r).walls.length} walls${geom(r).objects.length ? ` · ${geom(r).objects.length} items: ${esc(itemSummary(geom(r).objects))}` : ''}</div></div>`).join('')}`;
+          <div class="sk-m small muted">${r.manual ? 'Added' : 'Scanned'} ${esc(new Date(r.scannedAt).toLocaleDateString())}${r.edit ? ' · edited' : ''} · ${geom(r).walls.length} walls${geom(r).objects.length ? ` · ${geom(r).objects.length} items: ${esc(itemSummary(geom(r).objects))}` : ''}</div></div>`).join('')}`;
     }).join('');
   }
 
@@ -5300,6 +5309,30 @@ window.TRACKER_CONFIG = {
       status(/cancel/i.test(msg) ? 'Scan cancelled.' : `<span class="stale-warn">Scan failed: ${esc(msg)}</span>`);
     } finally { scanning = false; render(); }
   }
+
+  // ＋ Add a room by its size (no scanner needed): a rectangle, already in editable form, set beside the others.
+  function addRoomBySize() {
+    const c = claim(); if (!c) return;
+    const name = $('#arName').value.trim() || 'Room', level = $('#arLevel').value;
+    const L = parseLen($('#arLen').value), W = parseLen($('#arWid').value), H = parseLen($('#arH').value) || 2.4384;
+    if (!L || !W || L < 0.3 || W < 0.3) { status('<span class="stale-warn">Type the room\'s length and width, like 14\' 6" and 12\'.</span>'); return; }
+    try { localStorage.setItem('adjusterClaimTracker.scanLevel', level); } catch { }
+    const same = rooms(c).filter(r => (r.level || 'Main Level') === level);
+    let x0 = 0, y0 = 0;
+    if (same.length) { const lay = layout(same); x0 = lay.x0 + lay.W + 1; y0 = lay.y0; }
+    const id = 'r' + Date.now().toString(36);
+    const poly = [[x0, y0], [x0 + L, y0], [x0 + L, y0 + W], [x0, y0 + W]];
+    rooms(c).push({ id, name, level, session: 'manual-' + id, scannedAt: new Date().toISOString(), manual: true, floorY: 0,
+      walls: [], doors: [], windows: [], openings: [], objects: [], floors: [],
+      edit: { poly, h: H, inner: [], doors: [], windows: [], openings: [], objects: [] }, place: { dx: 0, dy: 0, rot: 0, base: 0 } });
+    syncRoomList(c); save();
+    status(`✓ Added <b>${esc(name)}</b>: ${ftIn(L)} × ${ftIn(W)}, ${n0(L * W * SF)} SF. Add the next room, or use ✏️ Edit rooms to add doors and windows.`);
+    render();
+    const nm = $('#arName'); if (nm) { nm.value = ''; nm.focus(); }
+    const box = $('#skAddBox'); if (box) box.open = true;
+  }
+  dlg.addEventListener('click', e => { if (e.target.id === 'arAdd') addRoomBySize(); });
+  dlg.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.closest && e.target.closest('#skAddBox input')) { e.preventDefault(); addRoomBySize(); } });
 
   // ✋ Pick walls: the room is measured from the walls you point at, already straight and square.
   async function pick() {

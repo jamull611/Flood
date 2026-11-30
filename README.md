@@ -216,7 +216,9 @@ The iPad app (`ios-app/`) is the same tracker, plus Apple's room scanner (RoomPl
    opened. **Use these rooms for photo labeling**: fills in the room list the photo labeler uses (done
    automatically until you type your own list).
 
-The sketch and the PDF work on every device; only scanning needs the iPad app.
+The sketch and the PDF work on every device; only scanning needs the iPad app. Without an iPad, **＋ Add a room**
+draws a room from its name, level, length, width and ceiling height; then shape it with ✏️ Edit rooms and put it in
+place with ✥ Move rooms → 🚪 Join at a door.
 
 ### Getting the app onto the iPad (TestFlight)
 

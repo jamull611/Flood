@@ -9,7 +9,7 @@ const scan = { id: 'm1', name: 'Dining Room', level: 'Main Level', session: 'S1'
   walls: [W([0, 0], [8, 0]), W([8, 0], [8, 5]), W([0, 5], [3, 5]), W([0, 5], [0, 0]), W([4, 0], [4, 5])],
   doors: [{ a: [4, 2], b: [4, 2.9], w: 0.9, h: 2 }], windows: [], openings: [], objects: [] };
 (async () => {
-  const b = await chromium.launch(); const ctx = await b.newContext({ viewport: { width: 1000, height: 1000 } });
+  const b = await chromium.launch(); const ctx = await b.newContext({ viewport: { width: 1000, height: 1400 } });
   await ctx.route(/unpkg\.com|arcgis|openstreetmap|google\.com|jsdelivr\.net\/npm\/@supabase/, r => r.abort());
   await ctx.addInitScript(r => { if (!localStorage.getItem('adjusterClaimTracker.v1')) localStorage.setItem('adjusterClaimTracker.v1', JSON.stringify({ claims: [{ id: 'c1', insured: 'Jane Sample', status: 'Inspected', sketch: { rooms: [r] } }], settings: {}, lastPlan: null })); }, scan);
   const P = await ctx.newPage(); const errs = []; P.on('pageerror', e => errs.push(e.message));
