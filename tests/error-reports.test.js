@@ -2,10 +2,10 @@ const ENV = require('./helpers/env');
 // Error reports: a sync failure and a crash are queued on the device and sent to the app_errors table.
 const { chromium } = require('playwright'); const fs = require('fs');
 let ok = 0, bad = 0; const check = (n, c, x = '') => { c ? ok++ : bad++; console.log((c ? 'PASS ' : 'FAIL ') + n + (c ? '' : '\n     ' + x)); };
-const inserts = []; let failSync = false;
+const inserts = []; let failSync = false, failMsg = 'JWT expired';
 async function handle(q) {
   if (q.table === 'app_errors') { inserts.push(...q.rows); return { data: [] }; }
-  if (failSync && q.table === 'claims') return { error: { message: 'JWT expired' } };
+  if (failSync && q.table === 'claims') return { error: { message: failMsg } };
   return { data: [] };
 }
 (async () => {
@@ -34,5 +34,13 @@ async function handle(q) {
   const n = inserts.length;
   failSync = true; await P.evaluate(() => window.cloudSync.syncNow()); failSync = false; await P.evaluate(() => window.errlog.flush()); await P.waitForTimeout(500);
   check('the same error isn\'t reported twice within 10 minutes', inserts.length === n, JSON.stringify(inserts.map(r => r.kind)));
+  // dropped connections: only the third failure in a row is reported
+  const n2 = inserts.length; failMsg = 'TypeError: Load failed'; failSync = true;
+  for (let i = 0; i < 2; i++) await P.evaluate(() => window.cloudSync.syncNow());
+  await P.evaluate(() => window.errlog.flush()); await P.waitForTimeout(500);
+  check('one or two dropped connections are not reported', inserts.length === n2, JSON.stringify(inserts.slice(n2)));
+  await P.evaluate(() => window.cloudSync.syncNow()); await P.evaluate(() => window.errlog.flush()); await P.waitForTimeout(500);
+  failSync = false;
+  check('the third in a row is reported', inserts.length === n2 + 1 && /3 syncs in a row/.test(inserts[n2].message), JSON.stringify(inserts.slice(n2)));
   console.log(`\n${ok} passed, ${bad} failed`); await b.close(); process.exit(0);
 })().catch(e => { console.error(e); process.exit(1); });

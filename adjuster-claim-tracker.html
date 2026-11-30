@@ -2820,7 +2820,7 @@ $('#textCopy').addEventListener('click', async () => {
 // ---------- settings ----------
 ['sheetFirm', 'sheetAddress'].forEach(id => $('#' + id).addEventListener('input', e => { S()[id] = e.target.value; clearTimeout(renderSettings.t); renderSettings.t = setTimeout(save, 600); }));
 // Version: bump together with CACHE in sw.js on every release.
-const APP_VERSION = 51; window.APP_VERSION = APP_VERSION;
+const APP_VERSION = 52; window.APP_VERSION = APP_VERSION;
 $('#appVersion').textContent = APP_VERSION;
 // Check for update: fetch the newest page past any saved copy (the web host lets devices reuse a page for
 // up to 10 minutes), then reload if it's newer.
@@ -3701,6 +3701,7 @@ window.TRACKER_CONFIG = {
     } finally { b.disabled = false; b.textContent = 'Check sync'; }
   }
 
+  let netFails = 0;
   async function syncNow(manual) {
     if (!user || !meta) return;
     if (busy) { again = true; return; }
@@ -3716,7 +3717,7 @@ window.TRACKER_CONFIG = {
       } while (again && ++rounds < 5);
       // still not settled: say so instead of showing Synced
       if (again) throw new Error('changes on another device kept arriving; it will try again in a moment');
-      lastError = '';
+      lastError = ''; netFails = 0;
       meta.lastSync = new Date().toISOString(); saveMeta();
       try { await dailySnapshot(); } catch (e) { console.warn(e); }
       if (manual) toast('Synced with the cloud.');
@@ -3724,7 +3725,11 @@ window.TRACKER_CONFIG = {
     } catch (e) {
       lastError = (e && e.message) || String(e);
       console.error('Sync failed', e);
-      errlog.add('sync', lastError, { manual: !!manual, claims: state.claims.length, online: navigator.onLine });
+      // A dropped connection ("Load failed" on iPhone, "Failed to fetch" elsewhere) is normal in the field and is
+      // retried by itself: only report it if it keeps happening (3 syncs in a row).
+      const netBlip = /load failed|failed to fetch|networkerror|network connection was lost|internet connection appears to be offline|timed out/i.test(lastError);
+      netFails = netBlip ? netFails + 1 : 0;
+      if (!netBlip || netFails === 3) errlog.add('sync', lastError + (netBlip ? ' (3 syncs in a row)' : ''), { manual: !!manual, claims: state.claims.length, online: navigator.onLine });
       if (manual) toast('Sync failed: ' + esc(lastError), 6000);
     } finally { busy = false; renderUi(); }
   }
