@@ -2820,7 +2820,7 @@ $('#textCopy').addEventListener('click', async () => {
 // ---------- settings ----------
 ['sheetFirm', 'sheetAddress'].forEach(id => $('#' + id).addEventListener('input', e => { S()[id] = e.target.value; clearTimeout(renderSettings.t); renderSettings.t = setTimeout(save, 600); }));
 // Version: bump together with CACHE in sw.js on every release.
-const APP_VERSION = 54; window.APP_VERSION = APP_VERSION;
+const APP_VERSION = 55; window.APP_VERSION = APP_VERSION;
 $('#appVersion').textContent = APP_VERSION;
 // Check for update: fetch the newest page past any saved copy (the web host lets devices reuse a page for
 // up to 10 minutes), then reload if it's newer.
@@ -4284,6 +4284,7 @@ window.TRACKER_CONFIG = {
     claimId = id;
     const c = claim(); if (!c) return;
     $('#phWho').textContent = [c.insured, c.claimNo && '#' + c.claimNo].filter(Boolean).join(' · ');
+    checkAiAccess();
     $('#phRooms').value = c.sketchRooms || ''; roomsNote(); $('#phRoomsBox').open = !c.sketchRooms && !Object.keys(labels()).length;
     if (!pdlg.open) pdlg.showModal();
     render();
@@ -4539,7 +4540,8 @@ window.TRACKER_CONFIG = {
     }).join('') || '<div class="empty">No photos added yet.</div>';
     const unl = items.filter(i => !labels()[i.key]).length;
     $('#phLabel').disabled = busy || !unl;
-    $('#phLabel').textContent = busy ? '✨ Labeling…' : unl ? `✨ Label ${unl} with AI` : '✨ All labeled';
+    $('#phLabel').classList.toggle('muted', aiAccess === false);
+    $('#phLabel').textContent = aiAccess === false ? '✨ Label with AI (paid plan)' : busy ? '✨ Labeling…' : unl ? `✨ Label ${unl} with AI` : '✨ All labeled';
     $('#phZip').disabled = $('#phPdf').disabled = $('#phSort').disabled = $('#phClear').disabled = $('#phTidy').disabled = $('#phExportChat').disabled = busy || !items.length;
   }
   $('#phList').addEventListener('input', e => {
@@ -4616,6 +4618,7 @@ window.TRACKER_CONFIG = {
       } catch (e) { j = { error: 'No connection. Check your internet and try again.', retry: true }; }
       if (r && r.ok && Array.isArray(j.photos)) return j.photos.map(p => ({ ...p, item: batch[p.index - 1] })).filter(p => p.item);
       if (r && r.status === 404) throw new Error('Photo labeling isn\'t set up in Supabase yet (see README: photo-labels).');
+      if (r && r.status === 402) { aiAccess = false; const e = new Error(j.error || 'Label with AI is part of the paid plan.'); e.notPaid = true; throw e; }
       // Rate limits: wait as long as Anthropic asks, then carry on (up to 8 times). Other hiccups: 2 quick retries.
       if (j.retry && (j.rateLimited ? attempt < 8 : attempt < 2)) {
         const secs = j.rateLimited ? (j.retryAfter || 30) : 4 * (attempt + 1);
@@ -4625,7 +4628,20 @@ window.TRACKER_CONFIG = {
       throw new Error(j.error || `Labeling failed (${r ? r.status : 'no connection'}).`);
     }
   }
+  // Label with AI is a paid feature (entitlements table): ask once per sign-in whether this user has it.
+  let aiAccess = null;   // null = not known yet
+  const paidNote = () => '✨ <b>Label with AI</b> is part of the paid plan. To label for free, use <b>📤 Export for labeling in chat</b>, then <b>📥 Import captions</b>. ✨ Tidy captions, the photo sheet and the zip are free.';
+  async function checkAiAccess() {
+    const cs = window.cloudSync, sb = cs && cs.client && cs.client(), u = cs && cs.user && cs.user();
+    if (!sb || !u) { aiAccess = null; return; }
+    try {
+      const { data, error } = await sb.from('entitlements').select('ai_labels, paid_until').maybeSingle();
+      aiAccess = !error && !!data && data.ai_labels && (!data.paid_until || data.paid_until >= todayISO());
+    } catch { aiAccess = null; }
+    render();
+  }
   $('#phLabel').addEventListener('click', async () => {
+    if (aiAccess === false) { status(paidNote()); return; }
     if (!FN_URL) { status('<span class="stale-warn">Cloud sync isn\'t set up, so photo labeling isn\'t available.</span>'); return; }
     const jwt = await token();
     if (!jwt) { status('<span class="stale-warn">Sign in under Settings → Cloud sync first.</span>'); return; }
@@ -4635,24 +4651,25 @@ window.TRACKER_CONFIG = {
     const batches = []; for (let i = 0; i < todo.length; i += BATCH) batches.push(todo.slice(i, i + BATCH));
     // Always look up the claim's current label list (sync may replace it while labeling runs).
     const rooms = () => [...new Set(Object.values(labels()).filter(l => l.room).map(l => (l.level ? l.level + ' / ' : '') + l.room))];
-    let done = 0, failed = 0, firstError = '';
+    let done = 0, failed = 0, firstError = '', stopPaid = false;
     const run = async b => {
       try {
         const res = await callLabels(b, rooms(), jwt, left => status(`Labeled ${done} of ${todo.length}. Waiting for Anthropic's per-minute limit… continuing in ${left}s`));
         const L = labels();
         for (const p of res) { L[p.item.key] = { section: p.section, level: p.level || '', room: p.room, overview: !!p.overview, title: p.title, caption: p.caption }; p.item.status = 'done'; }
         b.filter(i => i.status === 'labeling').forEach(i => { i.status = 'error'; failed++; });
-      } catch (e) { b.forEach(i => { i.status = 'error'; }); failed += b.length; firstError = firstError || e.message; }
+      } catch (e) { b.forEach(i => { i.status = 'error'; }); failed += b.length; firstError = firstError || e.message; if (e.notPaid) { stopPaid = true; } }
       done += b.length;
       status(`Labeling… ${done} of ${todo.length} photos`);
       save(); sortItems(); render();
     };
     try {
       status(`Labeling… 0 of ${todo.length} photos`);
-      for (const b of batches) await run(b);   // in order, so each batch reuses the rooms and captions before it
+      for (const b of batches) { if (stopPaid) break; await run(b); }   // in order, so each batch reuses the rooms and captions before it
     } finally {
       busy = false; unifyRoomCaptions(); sortItems(); savePositions(); render();
     }
+    if (stopPaid) { items.forEach(i => { if (i.status === 'error' || i.status === 'labeling') i.status = 'new'; }); render(); status(paidNote()); return; }
     if (failed) errlog.add('labels', firstError || 'Some photos failed', { failed, of: todo.length });
     status(failed ? `<span class="stale-warn">Labeled ${todo.length - failed} of ${todo.length}. ${esc(firstError || 'Some photos failed.')}</span> Tap ✨ Label to try the rest again, or type captions yourself.`
       : `✓ Labeled ${todo.length} photos and sorted them into report order. Check the captions, fix anything that's off, then download.`);

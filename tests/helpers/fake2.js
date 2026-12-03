@@ -18,6 +18,8 @@
     insert(rows) { this.op = 'upsert'; this.rows = Array.isArray(rows) ? rows : [rows]; return this; }
     delete() { this.op = 'delete'; return this; }
     then(res, rej) {
+      // paid features: the test user has AI labeling unless a test sets window.__aiLabels = false
+      if (this.t === 'entitlements') return Promise.resolve({ data: window.__aiLabels === false ? null : { ai_labels: true, paid_until: null }, error: null }).then(res, rej);
       return db({ op: this.op, table: this.t, f: this.f, ord: this.ord, lim: this.lim, rows: this.rows, user: session && session.user.id })
         .then(r => r.error ? { data: null, error: r.error } : ({ data: this.one ? (r.data[0] || null) : r.data, error: null })).then(res, rej);
     }

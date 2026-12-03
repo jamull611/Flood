@@ -6,6 +6,8 @@
 //   1. Edge Functions > Secrets: add ANTHROPIC_API_KEY (from console.anthropic.com).
 //   2. Edge Functions > Deploy a new function > Via Editor, name "photo-labels", paste this file, Deploy.
 //      Leave "Verify JWT" ON: the app sends the signed-in user's token.
+//   3. Run supabase/6-entitlements.sql and give yourself access (it explains how): only users listed there with
+//      ai_labels can use this (it bills your Anthropic account).
 import Anthropic from 'npm:@anthropic-ai/sdk@1.4.0';
 import { createClient } from 'npm:@supabase/supabase-js@2.57.4';
 
@@ -91,6 +93,14 @@ Deno.serve(async (req) => {
   const token = (req.headers.get('Authorization') || '').replace(/^Bearer\s+/i, '');
   const { data: who } = await admin.auth.getUser(token);
   if (!who?.user) return json({ error: 'Sign in to cloud sync first.' }, 401);
+
+  // Paid feature: only users with ai_labels in the entitlements table (supabase/6-entitlements.sql).
+  const { data: ent, error: entErr } = await admin.from('entitlements').select('ai_labels, paid_until').eq('user_id', who.user.id).maybeSingle();
+  if (entErr) return json({ error: 'Photo labeling isn\'t set up yet (run supabase/6-entitlements.sql).' }, 500);
+  const today = new Date().toISOString().slice(0, 10);
+  if (!ent?.ai_labels || (ent.paid_until && ent.paid_until < today)) {
+    return json({ error: 'Label with AI is part of the paid plan. Use "Export for labeling in chat" to label for free.', notPaid: true }, 402);
+  }
 
   let body: Body;
   try { body = await req.json(); } catch { return json({ error: 'Bad request' }, 400); }
