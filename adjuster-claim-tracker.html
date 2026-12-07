@@ -318,6 +318,18 @@ h4 { margin: 16px 0 8px; font-size: 14px; display: flex; align-items: center; ga
 .ph-top select { flex: 0 1 150px; min-width: 0; }
 .ph-top input { flex: 1 1 120px; min-width: 0; }
 .ph-top input.ph-level { flex: 0 1 110px; }
+.chip.on { background: var(--cp-accent); color: #fff; border-color: var(--cp-accent); }
+.tp-img { text-align: center; margin: 8px 0; }
+.tp-img img { max-width: 100%; max-height: 34vh; object-fit: contain; border-radius: 8px; }
+.tp-step { font-weight: 600; font-size: 13px; margin-top: 10px; }
+.tp-f { display: flex; flex-direction: column; gap: 2px; font-size: 12px; margin-top: 8px; flex: 1 1 140px; }
+.tp-row { display: flex; flex-wrap: wrap; gap: 8px; }
+.tp-preview { margin: 10px 0 6px; padding: 8px 10px; border: 1px solid var(--cp-border); border-radius: 8px; display: flex; flex-direction: column; gap: 2px; }
+.tp-zone { display: flex; gap: 6px; align-items: center; margin-top: 4px; }
+.tp-zone span { flex: 1; }
+.tp-zone input { width: 60px; }
+.tp-issues { margin: 4px 0; padding-left: 20px; }
+.ph-thumb { cursor: pointer; }
 .ph-move { display: flex; gap: 2px; margin-left: auto; }
 .ph-main textarea { width: 100%; box-sizing: border-box; resize: vertical; }
 @media (max-width: 760px) { .ph-thumb { width: 72px; height: 56px; } }
@@ -2820,7 +2832,7 @@ $('#textCopy').addEventListener('click', async () => {
 // ---------- settings ----------
 ['sheetFirm', 'sheetAddress'].forEach(id => $('#' + id).addEventListener('input', e => { S()[id] = e.target.value; clearTimeout(renderSettings.t); renderSettings.t = setTimeout(save, 600); }));
 // Version: bump together with CACHE in sw.js on every release.
-const APP_VERSION = 55; window.APP_VERSION = APP_VERSION;
+const APP_VERSION = 56; window.APP_VERSION = APP_VERSION;
 $('#appVersion').textContent = APP_VERSION;
 // Check for update: fetch the newest page past any saved copy (the web host lets devices reuse a page for
 // up to 10 minutes), then reload if it's newer.
@@ -4169,6 +4181,120 @@ window.TRACKER_CONFIG = {
 })();
 </script>
 <script>
+// ===== photo-rules.js =====
+// Free photo labeling by rules, no AI. The adjuster taps what a photo shows (address, a side of the house, a room
+// and the parts in it, a data plate...) and these rules write the room heading, the caption and the file name in the
+// wording of the photo labeling guide: material decides the action (drywall: replace; wood trim and cabinets:
+// inspect and replace as supported; tile and concrete: cleaning; electrical and HVAC: inspect and test), a room's
+// verified water level decides "flood exposed" wording, and contents follow the claim's contents coverage.
+// Plain functions, so the tests check the wording directly. Nothing here looks at the photo itself.
+'use strict';
+window.photoRules = (() => {
+  // [key, name, material]: porous = replace, wood = inspect and replace as supported, hard = cleaning, system = inspect and test
+  const PARTS = [
+    ['drywall', 'Drywall', 'porous'], ['paneling', 'Paneling', 'porous'], ['insulation', 'Insulation', 'porous'], ['carpet', 'Carpet and Pad', 'porous'],
+    ['baseboard', 'Baseboard', 'wood'], ['trim', 'Door Trim', 'wood'], ['doors', 'Doors', 'wood'], ['cabinets', 'Lower Cabinets', 'wood'],
+    ['toekicks', 'Cabinet Toe Kicks', 'wood'], ['laminate', 'Laminate Flooring', 'wood'], ['vinyl', 'Vinyl Plank Flooring', 'wood'],
+    ['woodfloor', 'Wood Flooring', 'wood'], ['subfloor', 'Subfloor', 'wood'],
+    ['tile', 'Tile Floor', 'hard'], ['concrete', 'Concrete Floor', 'hard'], ['metal', 'Metal Surfaces', 'hard'],
+    ['electrical', 'Electrical Outlets', 'system'], ['hvac', 'HVAC Equipment', 'system'], ['ducts', 'Ductwork', 'system'],
+    ['waterheater', 'Water Heater', 'system'], ['plumbing', 'Plumbing', 'system']];
+  const PART = Object.fromEntries(PARTS.map(([k, n, m]) => [k, { n, m }]));
+  const ACTION = {
+    porous: { damaged: 'Replace', exposed: 'Replace' },
+    wood: { damaged: 'Replace', exposed: 'Inspect and Replace as Supported' },
+    hard: { damaged: 'Cleaning Needed', exposed: 'Cleaning Needed' },
+    system: { damaged: 'Inspect and Test', exposed: 'Inspect and Test' }};
+  const SIDES = ['Front', 'Left', 'Right', 'Rear'];
+  // Order of the photos before the rooms (address, house sides, water lines, detached garage).
+  const PRE = { address: 0, risk: 1, 'exterior-waterline': 2, 'interior-waterline': 3, garage: 4, 'garage-waterline': 5 };
+  const list = a => a.length < 2 ? (a[0] || '') : a.slice(0, -1).join(', ') + ' and ' + a[a.length - 1];
+  const cap1 = s => s ? s.charAt(0).toUpperCase() + s.slice(1) : '';
+  const sentences = bits => bits.filter(Boolean).map(b => cap1(b.trim()).replace(/[.;]?$/, '.')).join(' ');
+  const titleCase = s => String(s || '').trim().replace(/\b[a-z]/g, ch => ch.toUpperCase());
+  const num = v => { const n = parseFloat(String(v || '').replace(/[^\d.]/g, '')); return n > 0 ? +n.toFixed(1) : 0; };
+  const sideOf = p => Math.max(0, SIDES.indexOf(p.side));
+
+  // pick: what the adjuster tapped. ctx: { zone: { s: 'in' | 'out' | '', d: inches }, showDepth, contents: 'covered' | 'none' | 'restricted' | '' }
+  // Returns the label fields the photo list uses, plus warn (a note for the adjuster) when a rule needs more information.
+  function build(pick, ctx = {}) {
+    const p = pick || {}, k = p.kind, side = SIDES[sideOf(p)], note = String(p.note || '').trim();
+    const level = String(p.level || '').trim() || 'Main Level', room = String(p.room || '').trim();
+    const out = { section: 'other', level: 'Exterior', room: '', overview: false, title: '', caption: '', grp: '', side: 0, skip: false, depthShown: false, warn: '' };
+    if (k === 'address') {
+      const n = String(p.number || '').trim();
+      Object.assign(out, { section: 'address', grp: 'address' });
+      if (p.how === 'insured') Object.assign(out, { room: 'Front Risk', title: 'Front Risk - Address Confirmed with Insured', caption: 'Front Risk. Address confirmed with the insured.' });
+      else Object.assign(out, { room: 'Address Verification', title: 'Address Verification', caption: n ? `Front Risk. ${n}` : 'Front Risk.', warn: n ? '' : 'Type the house number shown in the photo, or tap "Confirmed with insured".' });
+      return out;
+    }
+    if (k === 'risk') return Object.assign(out, { section: 'risk', grp: 'risk', side: sideOf(p), room: `${side} Risk`, overview: true, title: `${side} Risk`, caption: note ? sentences([note]) : `${side} elevation.` });
+    if (k === 'garage') return Object.assign(out, { section: 'exterior', grp: 'garage', side: sideOf(p), room: `${side} Detached Garage`, overview: true, title: `${side} Detached Garage`, caption: note ? sentences([note]) : `${side} elevation of the detached garage.` });
+    if (k === 'ext_wl' || k === 'garage_wl') {
+      const d = num(p.depth), g = k === 'garage_wl', where = g ? ' at the detached garage' : '';
+      return Object.assign(out, { section: 'water_line', grp: g ? 'garage-waterline' : 'exterior-waterline', room: g ? 'Detached Garage' : 'Exterior Water Line',
+        title: (g ? 'Detached Garage - ' : '') + 'Exterior Water Line' + (d ? ` - ${d} in.` : ''), caption: d ? `Exterior water line${where} measured at ${d} in.` : `Exterior water line${where}.` });
+    }
+    if (k === 'blurry') return Object.assign(out, { level: '', skip: true, title: 'Blurry Photo - Review', caption: 'Blurry - review. Left out of the photo sheet.' });
+    // inside a room
+    Object.assign(out, { section: 'interior', level, room: room || 'Room', warn: room ? '' : 'Tap the room.' });
+    const R = out.room;
+    if (k === 'int_wl') {
+      const d = num(p.depth);
+      return Object.assign(out, { grp: 'interior-waterline', title: `${R} - Interior Water Line` + (d ? ` - ${d} in.` : ''), caption: d ? `Interior water line measured at ${d} in.` : 'Interior water line visible.' });
+    }
+    if (k === 'plate') {
+      const eq = String(p.equip || '').trim() || 'Equipment';
+      const fields = [['Make', p.make], ['Model', p.model], ['Serial', p.serial]].filter(([, v]) => String(v || '').trim()).map(([n, v]) => `${n}: ${String(v).trim()}`);
+      return Object.assign(out, { section: 'documents', grp: 'plate', title: `${R} - ${titleCase(eq)} Data Plate`, caption: `${cap1(eq)} data plate.` + (fields.length ? ' ' + fields.join('; ') : '') });
+    }
+    if (k === 'contents') {
+      const item = String(p.item || '').trim();
+      Object.assign(out, { section: 'contents' });
+      if (ctx.contents === 'none') return Object.assign(out, { title: `${R} - Contents Visible - No Coverage`, caption: 'Contents are present; insured had no contents coverage.' });
+      if (ctx.contents === 'restricted') return Object.assign(out, { section: 'interior', title: `${R} - Building Damage Not Shown`, caption: 'Building damage not shown.', warn: 'Contents are restricted on this claim (basement or elevated building), so they are left out of the caption.' });
+      if (ctx.contents === 'covered') return Object.assign(out, { title: `${R} - ${titleCase(item) || 'Contents'} - Water Damage`, caption: `${cap1(item) || 'Contents'} with water damage.`, warn: item ? '' : 'Type the item.' });
+      return Object.assign(out, { title: `${R} - Contents`, caption: 'Contents visible.', warn: 'Set the contents coverage in Claim setup first.' });
+    }
+    // room photo: view, parts, condition
+    const zone = ctx.zone || {}, inZone = zone.s === 'in', depth = inZone ? num(zone.d) : 0;
+    const parts = (p.parts || []).filter(x => PART[x]);
+    let cond = p.cond || (parts.length ? 'damaged' : 'none');
+    out.overview = p.view === 'overview';
+    const tBits = [R, out.overview ? 'Wide Angle' : parts.length ? list(parts.map(x => PART[x].n)) : 'View'], cBits = [out.overview ? `overview of the ${R.toLowerCase()}` : ''];
+    if (cond !== 'damaged' && cond !== 'swollen') {
+      if (zone.s === 'out') { tBits.push('Outside Verified Inundation Zone - Building Damage Not Shown'); cBits.push('outside the verified inundation zone', 'building damage not shown'); cond = ''; }
+      else if (!inZone) { tBits.push('Water Exposure Not Established'); cBits.push('water exposure not established'); if (cond === 'exposed') out.warn = 'Set this room\'s water level in Claim setup to use "flood exposed".'; cond = ''; }
+      else if (!parts.length) cond = 'zone';
+      else cond = 'exposed';
+    } else if (zone.s === 'out') out.warn = 'This room is marked "not flooded" in Claim setup.';
+    if (depth && ctx.showDepth && cond) { tBits.push(`Verified ${depth} in. Water Level`); cBits.push(`verified ${depth} in. water level`); out.depthShown = true; }
+    else if (inZone && (cond === 'exposed' || cond === 'zone')) { tBits.push('Within Verified Flood-Exposure Zone'); cBits.push('within the verified flood-exposure zone'); }
+    if (cond === 'damaged' || cond === 'swollen' || cond === 'exposed') {
+      const groups = new Map();
+      for (const x of parts) {
+        const sw = cond === 'swollen' && PART[x].m === 'wood', c = cond === 'swollen' ? (sw ? 'swollen' : 'damaged') : cond;
+        const act = ACTION[PART[x].m][c === 'exposed' ? 'exposed' : 'damaged'], key = c + '|' + act;
+        if (!groups.has(key)) groups.set(key, { c, act, names: [] });
+        groups.get(key).names.push(PART[x].n);
+      }
+      for (const { c, act, names } of groups.values()) {
+        const n = list(names);
+        if (c === 'swollen') { tBits.push(`Swollen ${n} Visible - ${act}`); cBits.push(`swollen ${n.toLowerCase()} visible; ${act.toLowerCase()}`); }
+        else if (c === 'exposed') { tBits.push(`${n} Flood Exposed - ${act}`); cBits.push(`${n.toLowerCase()} flood exposed; ${act.toLowerCase()}`); }
+        else { tBits.push(`${n} Damaged - ${act}`); cBits.push(`${n.toLowerCase()} damaged; ${act.toLowerCase()}`); }
+      }
+      if (!parts.length) { tBits.push('Damage Visible'); out.warn = 'Tap the parts that are damaged.'; }
+    }
+    if (p.tape) { tBits.push('Measuring Tape Shown for Scale'); cBits.push('measuring tape shown for scale'); }
+    out.title = tBits.filter(Boolean).join(' - ');
+    out.caption = sentences(cBits);
+    return out;
+  }
+  return { PARTS, PART, SIDES, PRE, build, num };
+})();
+</script>
+<script>
 // ===== photos.js =====
 // Photo labeling: pick a claim's inspection photos, have Claude label them (report section, room,
 // caption), review and reorder, then download them renamed in report order (.zip) or as a photo
@@ -4215,11 +4341,13 @@ window.TRACKER_CONFIG = {
     <div class="ph-actions">
       <label class="btn primary">＋ Add photos<input type="file" id="phPick" accept="image/*" multiple hidden></label>
       <button type="button" class="btn" id="phGoogle">🖼 From Google Photos</button>
+      <button type="button" class="btn" id="phTap">🏷 Label by tapping (free)</button>
       <button type="button" class="btn" id="phLabel">✨ Label with AI</button>
       <button type="button" class="btn" id="phZip">⬇ Photos (.zip)</button>
       <button type="button" class="btn" id="phPdf">📄 Photo sheet (PDF)</button>
       <button type="button" class="btn small" id="phSort">↕ Put back in report order</button>
       <button type="button" class="btn small" id="phTidy">✨ Tidy captions (free)</button>
+      <button type="button" class="btn small" id="phCheck">✓ Check against the guide</button>
       <button type="button" class="btn small" id="phExportChat">📤 Export for labeling in chat</button>
       <label class="btn small">📥 Import captions<input type="file" id="phImport" accept=".csv,text/csv" hidden></label>
       <button type="button" class="btn small" id="phClear">🗑 Clear photos from this device</button>
@@ -4301,7 +4429,7 @@ window.TRACKER_CONFIG = {
       const unl = items.filter(i => !labels()[i.key]).length;
       status(`${items.length} photo${items.length === 1 ? '' : 's'} saved on this device.` + (unl ? ` ${unl} still need labels: tap <b>✨ Label</b>.` : '') +
         (nCap > items.length ? ` <span class="muted">This claim has captions for ${nCap - items.length} more photo${nCap - items.length === 1 ? '' : 's'} that aren't on this device; add them to see them.</span>` : ''));
-    } else status(`Add the inspection photos. ${nCap ? `Captions for ${nCap} photos are saved on this claim and come back when you add the same photos.` : 'The AI labels each one with its room and a caption (about 1¢ per photo); you can edit everything.'} Photos stay saved on this device until you clear them.`);
+    } else status(`Add the inspection photos. ${nCap ? `Captions for ${nCap} photos are saved on this claim and come back when you add the same photos.` : 'Then tap <b>🏷 Label by tapping</b> (free) or <b>✨ Label with AI</b> (about 1¢ per photo); you can edit everything.'} Photos stay saved on this device until you clear them.`);
   }
   async function clearDevice() {
     if (!items.length) return;
@@ -4348,7 +4476,7 @@ window.TRACKER_CONFIG = {
     render();
     const fresh2 = items.filter(i => i.status === 'new').length;
     status(`${items.length} photo${items.length === 1 ? '' : 's'} added.` + (bad ? ` <span class="stale-warn">${bad} couldn't be read (HEIC photos: set the camera to save as JPEG).</span>` : '') +
-      (fresh2 ? ` Tap <b>✨ Label with AI</b> to label ${fresh2} new photo${fresh2 === 1 ? '' : 's'} (about ${Math.max(1, Math.round(fresh2 * 1))}¢).` : ' All of them already have captions.'));
+      (fresh2 ? ` Tap <b>🏷 Label by tapping</b> (free) or <b>✨ Label with AI</b> (about ${Math.max(1, Math.round(fresh2 * 1))}¢) to label ${fresh2} new photo${fresh2 === 1 ? '' : 's'}.` : ' All of them already have captions.'));
   }
 
   // ---------- from Google Photos (Photos Picker API) ----------
@@ -4464,26 +4592,32 @@ window.TRACKER_CONFIG = {
   // photographed, overview shots first, then the rest by time taken. Equipment, contents and data plates
   // stay with their room.
   const EXT_RANK = { address: 0, risk: 1, exterior: 2, water_line: 3 };
+  // Tapped labels (photoRules) follow the labeling guide's opening order: address, Front/Left/Right/Rear Risk,
+  // outside then inside water line, detached garage sides, garage water line; data plates go last in their room
+  // and blurry photos go to the very end (they're left out of the photo sheet).
+  const preRank = l => l && l.grp in window.photoRules.PRE ? window.photoRules.PRE[l.grp] * 10 + (l.side || 0) : null;
   function sortItems() {
     const L = labels();
     const lvl = l => (levelOf(l) || '').toLowerCase(), roomKey = l => lvl(l) + '/' + String((l && l.room) || '').toLowerCase();
-    const isExt = l => !!l && (l.section === 'address' || lvl(l) === 'exterior');
+    const isExt = l => !!l && (l.section === 'address' || lvl(l) === 'exterior' || preRank(l) != null);
     const levelFirst = {}, roomFirst = {};
     [...items].sort((a, b) => a.taken - b.taken).forEach(i => {
-      const l = L[i.key]; if (!l || isExt(l)) return;
+      const l = L[i.key]; if (!l || isExt(l) || l.skip) return;
       if (!(lvl(l) in levelFirst)) levelFirst[lvl(l)] = i.taken;
       if (!(roomKey(l) in roomFirst)) roomFirst[roomKey(l)] = i.taken;
     });
-    const group = l => !l || !l.section ? 3 : l.section === 'address' ? 0 : isExt(l) ? 1 : 2;
+    const group = l => !l || !l.section ? 3 : l.skip ? 4 : l.section === 'address' ? 0 : isExt(l) ? 1 : 2;
+    const extRank = l => preRank(l) ?? 100 + (EXT_RANK[l.section] ?? 9);
     items.sort((a, b) => {
       const la = L[a.key], lb = L[b.key];
       if (la && lb && la.pos != null && lb.pos != null) return la.pos - lb.pos;
       const ga = group(la), gb = group(lb);
       if (ga !== gb) return ga - gb;
-      if (ga === 1) { const ea = EXT_RANK[la.section] ?? 9, eb = EXT_RANK[lb.section] ?? 9; if (ea !== eb) return ea - eb; return a.taken - b.taken; }
+      if (ga <= 1) { const ea = extRank(la), eb = extRank(lb); if (ea !== eb) return ea - eb; return a.taken - b.taken; }
       if (ga === 2) {
         const va = levelFirst[lvl(la)] ?? a.taken, vb = levelFirst[lvl(lb)] ?? b.taken; if (va !== vb) return va - vb;
         const ra = roomFirst[roomKey(la)] ?? a.taken, rb = roomFirst[roomKey(lb)] ?? b.taken; if (ra !== rb) return ra - rb;
+        if ((la.grp === 'plate') !== (lb.grp === 'plate')) return la.grp === 'plate' ? 1 : -1;
         if (!!la.overview !== !!lb.overview) return la.overview ? -1 : 1;
       }
       return a.taken - b.taken;
@@ -4500,6 +4634,7 @@ window.TRACKER_CONFIG = {
     for (const it of items) {
       const l = L[it.key];
       if (!l || l.section !== 'interior' || !String(l.room || '').trim() || levelOf(l) === 'Exterior') continue;
+      if (l.rule && (!S().ruleHeader || l.rule.kind === 'int_wl' || l.rule.kind === 'plate')) continue;   // tapped labels keep the guide's wording unless you asked for the header
       const cap = String(l.caption || '').trim(), head = roomHeader(l);
       let next;
       if (HEADER.test(cap)) next = (head + ' ' + cap.replace(HEADER, '')).trim();
@@ -4542,14 +4677,15 @@ window.TRACKER_CONFIG = {
     $('#phLabel').disabled = busy || !unl;
     $('#phLabel').classList.toggle('muted', aiAccess === false);
     $('#phLabel').textContent = aiAccess === false ? '✨ Label with AI (paid plan)' : busy ? '✨ Labeling…' : unl ? `✨ Label ${unl} with AI` : '✨ All labeled';
-    $('#phZip').disabled = $('#phPdf').disabled = $('#phSort').disabled = $('#phClear').disabled = $('#phTidy').disabled = $('#phExportChat').disabled = busy || !items.length;
+    $('#phTap').disabled = $('#phCheck').disabled = $('#phZip').disabled = $('#phPdf').disabled = $('#phSort').disabled = $('#phClear').disabled = $('#phTidy').disabled = $('#phExportChat').disabled = busy || !items.length;
   }
   $('#phList').addEventListener('input', e => {
     const row = e.target.closest('[data-k]'), f = e.target.dataset.f; if (!row || !f) return;
     const L = labels(), k = row.dataset.k;
     L[k] = L[k] || { section: '', room: '', overview: false, title: '', caption: '' };
     L[k][f] = e.target.value;
-    if (f === 'caption') L[k].edited = true;   // only a caption you rewrote is left alone by Tidy captions
+    if (f === 'caption') L[k].edited = true;
+    if (f === 'section') { delete L[k].rule; delete L[k].grp; delete L[k].skip; }   // changed by hand: no longer a tapped label   // only a caption you rewrote is left alone by Tidy captions
     clearTimeout(open.t); open.t = setTimeout(save, 600);
   });
   $('#phList').addEventListener('change', e => {
@@ -4630,7 +4766,7 @@ window.TRACKER_CONFIG = {
   }
   // Label with AI is a paid feature (entitlements table): ask once per sign-in whether this user has it.
   let aiAccess = null;   // null = not known yet
-  const paidNote = () => '✨ <b>Label with AI</b> is part of the paid plan. To label for free, use <b>📤 Export for labeling in chat</b>, then <b>📥 Import captions</b>. ✨ Tidy captions, the photo sheet and the zip are free.';
+  const paidNote = () => '✨ <b>Label with AI</b> is part of the paid plan. To label for free, use <b>🏷 Label by tapping</b>, or <b>📤 Export for labeling in chat</b> then <b>📥 Import captions</b>. ✨ Tidy captions, the photo sheet and the zip are free.';
   async function checkAiAccess() {
     const cs = window.cloudSync, sb = cs && cs.client && cs.client(), u = cs && cs.user && cs.user();
     if (!sb || !u) { aiAccess = null; return; }
@@ -4675,10 +4811,217 @@ window.TRACKER_CONFIG = {
       : `✓ Labeled ${todo.length} photos and sorted them into report order. Check the captions, fix anything that's off, then download.`);
   });
 
+  // ---------- label by tapping (free, no AI) ----------
+  // One photo at a time: tap what it shows and window.photoRules writes the heading, caption and file name in the
+  // labeling guide's wording. Claim setup holds the facts the rules need: contents coverage and each room's water level.
+  const R = window.photoRules;
+  const rulesOf = () => { const c = claim(); c.photoRules = c.photoRules || { contents: '', zones: {} }; c.photoRules.zones = c.photoRules.zones || {}; return c.photoRules; };
+  const zoneKey = (level, room) => (String(level || 'Main Level').trim() + '/' + String(room || '').trim()).toLowerCase();
+  const INSIDE = ['room', 'int_wl', 'plate', 'contents'];
+  // Rooms from the sketch list ("Main Level: Kitchen, Bath") and from photos already labeled.
+  function roomList() {
+    const out = [], seen = new Set(), c = claim();
+    const add = (level, room) => { room = String(room || '').trim(); level = String(level || '').trim() || 'Main Level'; const k = zoneKey(level, room); if (!room || seen.has(k)) return; seen.add(k); out.push({ level, room }); };
+    String((c && c.sketchRooms) || '').split('\n').forEach(line => { const m = line.match(/^([^:]*):(.*)$/); (m ? m[2] : line).split(',').forEach(r => add(m ? m[1] : '', r)); });
+    Object.values(labels()).forEach(l => { if (l.section && !l.skip && !OUTSIDE.includes(l.section) && levelOf(l) !== 'Exterior' && l.room) add(l.level, l.room); });
+    return out;
+  }
+  // The label a pick makes for one photo. The water level is spelled out on the first photo of each flooded room
+  // (in report order); the others say "within the verified flood-exposure zone".
+  function ruleLabel(pick, key, shown) {
+    const pr = rulesOf(), zk = zoneKey(pick.level, pick.room);
+    const showDepth = shown ? !shown.has(zk) : !Object.entries(labels()).some(([k, l]) => k !== key && l.depthShown && zoneKey(l.level, l.room) === zk);
+    return R.build(pick, { zone: INSIDE.includes(pick.kind) ? pr.zones[zk] : null, showDepth, contents: pr.contents });
+  }
+  function applyRule(key, pick, out) {
+    const L = labels(), old = L[key] || {};
+    L[key] = { section: out.section, level: out.level, room: out.room, overview: out.overview, title: out.title, caption: out.caption, rule: pick,
+      ...(out.grp ? { grp: out.grp } : {}), ...(out.grp === 'risk' || out.grp === 'garage' ? { side: out.side } : {}), ...(out.skip ? { skip: true } : {}), ...(out.depthShown ? { depthShown: true } : {}) };
+    if (old.pos != null) L[key].pos = old.pos;
+  }
+  // After the claim setup changes, or when tapping is done: rewrite every tapped label (except captions you
+  // rewrote by hand) in report order, so the water level lands on the first photo of each room.
+  function reapplyRules() {
+    const L = labels(), shown = new Set();
+    for (const it of items) {
+      const l = L[it.key]; if (!l || !l.rule || l.edited) continue;
+      const pick = INSIDE.includes(l.rule.kind) ? { ...l.rule, level: l.level || l.rule.level, room: l.room || l.rule.room } : l.rule;
+      const out = ruleLabel(pick, it.key, shown);
+      if (out.depthShown) shown.add(zoneKey(pick.level, pick.room));
+      applyRule(it.key, pick, out);
+    }
+    unifyRoomCaptions();
+  }
+
+  document.body.insertAdjacentHTML('beforeend', `
+<dialog id="tapDlg" class="sheet">
+  <div class="dlg-head"><div class="dlg-title"><div>🏷 Label by tapping</div><div class="muted small" id="tpWho"></div></div><button type="button" class="btn icon" id="tpClose" aria-label="Close">✕</button></div>
+  <div class="dlg-pane">
+    <details id="tpSetup"><summary class="small" style="cursor:pointer"><b>Claim setup</b> <span class="muted">(contents coverage, water level in each room)</span></summary><div id="tpSetupBody" class="small" style="margin-top:6px"></div></details>
+    <div class="tp-img"><img id="tpImg" alt=""></div>
+    <div id="tpForm"></div>
+    <div class="small tp-preview"><div><span class="muted">Heading:</span> <b id="tpHead"></b></div><div><span class="muted">File name:</span> <span id="tpTitle"></span></div><div class="stale-warn" id="tpWarn"></div></div>
+    <textarea id="tpCap" rows="3" style="width:100%;box-sizing:border-box" aria-label="Caption"></textarea>
+  </div>
+  <div class="dlg-foot"><button type="button" class="btn" id="tpBack">← Back</button><button type="button" class="btn" id="tpSame">Same as last</button><span style="flex:1"></span><button type="button" class="btn primary" id="tpNext">Save &amp; next →</button></div>
+</dialog>`);
+  const tdlg = $('#tapDlg');
+  let tq = [], ti = 0, pick = {}, lastPick = null, capEdited = false;
+  const KIND_CHIPS = [['address', 'Address'], ...R.SIDES.map(s => ['risk:' + s, s + ' Risk']), ['ext_wl', 'Outside water line'], ['room', 'Room'], ['int_wl', 'Inside water line'],
+    ['plate', 'Data plate'], ['contents', 'Contents'], ...R.SIDES.map(s => ['garage:' + s, 'Garage ' + s.toLowerCase()]), ['garage_wl', 'Garage water line'], ['blurry', 'Blurry (leave out)']];
+  const chip = (set, v, label, on) => `<button type="button" class="chip${on ? ' on' : ''}" data-set="${set}" data-v="${esc(v)}">${esc(label)}</button>`;
+  const field = (f, label, ph, mode) => `<label class="tp-f">${label} <input data-in="${f}" value="${esc(pick[f] || '')}" placeholder="${esc(ph || '')}"${mode ? ` inputmode="${mode}"` : ''}></label>`;
+  function openTap(startKey) {
+    if (!items.length) return;
+    reapplyRules();
+    tq = items.map(i => i.key);
+    const L = labels();
+    ti = startKey ? Math.max(0, tq.indexOf(startKey)) : Math.max(0, tq.findIndex(k => !L[k]));
+    const c = claim(); $('#tpWho').textContent = [c.insured, c.claimNo && '#' + c.claimNo].filter(Boolean).join(' · ');
+    $('#tpSetup').open = !rulesOf().contents;
+    renderSetup(); showPhoto();
+    if (!tdlg.open) tdlg.showModal();
+  }
+  function showPhoto() {
+    const key = tq[ti], it = items.find(i => i.key === key), l = labels()[key];
+    if (!it) return;
+    $('#tpImg').src = 'data:image/jpeg;base64,' + it.small;
+    if (l && l.rule) pick = JSON.parse(JSON.stringify({ ...l.rule, ...(INSIDE.includes(l.rule.kind) ? { level: l.level, room: l.room } : {}) }));
+    else if (lastPick && INSIDE.includes(lastPick.kind)) pick = { kind: 'room', level: lastPick.level, room: lastPick.room, parts: [] };
+    else pick = { parts: [] };
+    capEdited = !!(l && l.rule && l.edited);
+    $('#tpCap').value = capEdited ? l.caption : '';
+    $('#tpBack').disabled = ti === 0; $('#tpSame').disabled = !lastPick;
+    $('#tpNext').textContent = ti >= tq.length - 1 ? 'Save & finish ✓' : 'Save & next →';
+    renderForm();
+  }
+  function renderForm() {
+    const k = pick.kind, kv = k === 'risk' || k === 'garage' ? k + ':' + (pick.side || 'Front') : k;
+    let h = `<div class="tp-step">Photo ${ti + 1} of ${tq.length}: what does it show?</div><div class="chips">${KIND_CHIPS.map(([v, n]) => chip('kind', v, n, v === kv)).join('')}</div>`;
+    if (k === 'address') h += `<div class="chips">${chip('how', 'posted', 'Posted number', pick.how !== 'insured')}${chip('how', 'insured', 'Confirmed with insured', pick.how === 'insured')}</div>` + (pick.how !== 'insured' ? field('number', 'House number shown', 'e.g. 123') : '');
+    if (k === 'risk' || k === 'garage') h += field('note', 'Caption detail (optional)', k === 'risk' ? 'e.g. Left elevation showing three-car garage' : '');
+    if (k === 'ext_wl' || k === 'garage_wl' || k === 'int_wl') h += field('depth', 'Water line height, inches', 'e.g. 7', 'decimal');
+    if (INSIDE.includes(k)) {
+      const rl = roomList(), levels = [...new Set(['Main Level', ...rl.map(r => r.level)])];
+      const lv = pick.level || 'Main Level';
+      h += `<div class="tp-step">Level</div><div class="chips">${levels.map(v => chip('level', v, v, v === lv)).join('')}</div>`;
+      h += `<div class="tp-step">Room</div><div class="chips">${rl.filter(r => r.level === lv).map(r => chip('room', r.room, r.room, r.room === pick.room)).join('')}</div>` + field('room', 'or type a room', 'e.g. Front Bedroom');
+    }
+    if (k === 'room') {
+      h += `<div class="tp-step">View</div><div class="chips">${chip('view', 'overview', 'Overview of room', pick.view === 'overview')}${chip('view', 'closeup', 'Close-up', pick.view !== 'overview')}</div>`;
+      h += `<div class="tp-step">Parts shown</div><div class="chips">${R.PARTS.map(([v, n]) => chip('parts', v, n, (pick.parts || []).includes(v))).join('')}</div>`;
+      h += `<div class="tp-step">Condition</div><div class="chips">${[['damaged', 'Damage visible'], ['swollen', 'Swollen'], ['exposed', 'Flood exposed, no visible damage'], ['none', 'No damage shown']].map(([v, n]) => chip('cond', v, n, (pick.cond || ((pick.parts || []).length ? 'damaged' : 'none')) === v)).join('')}${chip('tape', 'scale', '📏 Tape for scale', !!pick.tape)}</div>`;
+    }
+    if (k === 'plate') h += `<div class="tp-row">${field('equip', 'Equipment', 'e.g. Water heater')}${field('make', 'Make', 'only if shown')}${field('model', 'Model', 'exactly as shown')}${field('serial', 'Serial', 'exactly as shown')}</div>`;
+    if (k === 'contents' && rulesOf().contents === 'covered') h += field('item', 'Item', 'e.g. Sofa');
+    $('#tpForm').innerHTML = h;
+    preview();
+  }
+  function preview() {
+    const out = pick.kind ? ruleLabel(pick, tq[ti]) : null;
+    $('#tpHead').textContent = out ? [out.level, out.room].filter(Boolean).join('/') : '';
+    $('#tpTitle').textContent = out ? out.title : '';
+    $('#tpWarn').textContent = out ? out.warn : 'Tap what the photo shows.';
+    if (!capEdited) $('#tpCap').value = out ? out.caption : '';
+    $('#tpNext').disabled = !out;
+  }
+  $('#tpForm').addEventListener('click', e => {
+    const b = e.target.closest('[data-set]'); if (!b) return;
+    const f = b.dataset.set, v = b.dataset.v;
+    if (f === 'kind') { const [kind, side] = v.split(':'); pick.kind = kind; if (side) pick.side = side; }
+    else if (f === 'parts') { const a = pick.parts = pick.parts || []; a.includes(v) ? a.splice(a.indexOf(v), 1) : a.push(v); }
+    else if (f === 'tape') pick.tape = pick.tape ? '' : v;
+    else if (f === 'level') { pick.level = v; pick.room = ''; }
+    else pick[f] = v;
+    renderForm();
+  });
+  $('#tpForm').addEventListener('input', e => { const f = e.target.dataset.in; if (f) { pick[f] = e.target.value; preview(); } });
+  $('#tpForm').addEventListener('change', e => { if (e.target.dataset.in === 'room') renderForm(); });
+  $('#tpCap').addEventListener('input', () => { capEdited = true; });
+  function saveCurrent() {
+    if (!pick.kind) return false;
+    const key = tq[ti], p = JSON.parse(JSON.stringify(pick)), out = ruleLabel(p, key);
+    if (INSIDE.includes(p.kind)) { p.level = out.level; p.room = out.room; }
+    applyRule(key, p, out);
+    const L = labels();
+    if (capEdited) { L[key].caption = $('#tpCap').value.trim(); L[key].edited = true; }
+    // A measured inside water line is the room's verified water level (unless the setup already says otherwise).
+    const d = R.num(p.depth), z = rulesOf().zones, zk = zoneKey(p.level, p.room);
+    if (p.kind === 'int_wl' && d && (!z[zk] || !z[zk].s)) { z[zk] = { s: 'in', d }; renderSetup(); }
+    const it = items.find(i => i.key === key); if (it) it.status = 'done';
+    lastPick = p; save();
+    return true;
+  }
+  function finishTap() {
+    if (tdlg.open) tdlg.close();
+    const L = labels(); items.forEach(it => { if (L[it.key]) delete L[it.key].pos; });
+    sortItems(); reapplyRules(); savePositions(); render();
+    const n = items.filter(it => (L[it.key] || {}).rule).length;
+    status(`✓ ${n} photo${n === 1 ? '' : 's'} labeled by tapping and put in report order. No AI used. Tap <b>✓ Check against the guide</b> to look for gaps.`);
+  }
+  $('#tpNext').addEventListener('click', () => { if (!saveCurrent()) return; if (ti >= tq.length - 1) finishTap(); else { ti++; showPhoto(); } });
+  $('#tpBack').addEventListener('click', () => { if (ti > 0) { ti--; showPhoto(); } });
+  $('#tpSame').addEventListener('click', () => { if (!lastPick) return; pick = JSON.parse(JSON.stringify(lastPick)); capEdited = false; renderForm(); });
+  $('#tpClose').addEventListener('click', finishTap);
+  tdlg.addEventListener('cancel', e => { e.preventDefault(); finishTap(); });
+  function renderSetup() {
+    const pr = rulesOf(), rl = roomList();
+    const opt = (v, n, cur) => `<option value="${v}"${v === cur ? ' selected' : ''}>${n}</option>`;
+    $('#tpSetupBody').innerHTML = `<label class="tp-f">Contents coverage <select data-pr="contents">${opt('', 'Not set', pr.contents)}${opt('covered', 'Covered', pr.contents)}${opt('none', 'No contents coverage', pr.contents)}${opt('restricted', 'Restricted (basement or post-FIRM elevated)', pr.contents)}</select></label>
+      <div class="tp-step">Water level in each room <span class="muted">(only when verified: a measured line, the sketch, your notes)</span></div>
+      ${rl.map(r => { const zk = zoneKey(r.level, r.room), z = pr.zones[zk] || {}; return `<div class="tp-zone" data-zk="${esc(zk)}"><span>${esc(r.level + ' / ' + r.room)}</span><select data-z="s">${opt('', 'Not established', z.s || '')}${opt('in', 'Flooded', z.s || '')}${opt('out', 'Not flooded', z.s || '')}</select><input data-z="d" value="${esc(z.d || '')}" placeholder="in." inputmode="decimal" aria-label="Inches"></div>`; }).join('') || '<div class="muted">Add the rooms under "Rooms from your sketch" on the Photos screen, or type them while tapping.</div>'}
+      <label style="display:flex;gap:6px;align-items:center;margin-top:6px"><input type="checkbox" data-pr="header"${S().ruleHeader ? ' checked' : ''}> Start inside captions with "Showing damages to the &lt;room&gt;."</label>`;
+  }
+  $('#tpSetupBody').addEventListener('change', e => {
+    const pr = rulesOf(), t = e.target;
+    if (t.dataset.pr === 'contents') pr.contents = t.value;
+    if (t.dataset.pr === 'header') { S().ruleHeader = t.checked; }
+    const row = t.closest('[data-zk]');
+    if (row) { const z = pr.zones[row.dataset.zk] = pr.zones[row.dataset.zk] || {}; z[t.dataset.z] = t.dataset.z === 'd' ? R.num(t.value) : t.value; }
+    reapplyRules(); save(); renderForm();
+  });
+  $('#phTap').addEventListener('click', () => openTap());
+  $('#phList').addEventListener('click', e => { const t = e.target.closest('.ph-thumb'); if (t) openTap(t.closest('[data-k]').dataset.k); });
+
+  // ---------- check against the labeling guide ----------
+  // Looks for what the guide calls out: missing house sides or address, file names in captions, the word "Far",
+  // trailing numbers in file names, extra words in exterior headings, and water-level wording a room's setup doesn't support.
+  function checkGuide() {
+    const L = labels(), pr = rulesOf(), out = [], add = (i, msg) => out.push(i == null ? msg : `Photo ${i + 1}: ${msg}`);
+    const shown = items.map(it => L[it.key] || {});
+    shown.forEach((l, i) => {
+      if (l.skip) return;
+      const text = [l.caption, l.title, l.room].join(' ');
+      if (!String(l.caption || '').trim()) return add(i, 'no caption.');
+      if (/IMG_|\.(jpe?g|png|heic)\b|original file|source file|[A-Za-z]:\\|\/[\w.-]+\//i.test(text)) add(i, 'a file name or folder path is in the label.');
+      if (/\bfar\b/i.test(text)) add(i, 'uses the word "Far"; name the area or feature instead.');
+      if (/(\s\d+|\s[A-Z]|\(\d+\))$/.test(String(l.title || '').trim()) && !/ in\.$/.test(l.title)) add(i, 'file name ends with a number or letter.');
+      const side = String(l.room || '').match(/^(front|left|right|rear)\b/i);
+      if ((l.section === 'risk' || levelOf(l) === 'Exterior') && side && !/^(Front|Left|Right|Rear) (Risk|Detached Garage)$/.test(l.room) && !/garage/i.test(l.room)) add(i, `heading should be exactly "${cap(side[1])} Risk".`);
+      if (l.section === 'interior' && /damage|replace|overview|wide|close|\d/i.test(l.room || '')) add(i, `the heading "${l.room}" should be the room name only.`);
+      const z = pr.zones[zoneKey(l.level, l.room)] || {};
+      if (l.section === 'interior' && /flood exposed|flood-exposure zone/i.test(l.caption) && z.s !== 'in') add(i, `says flood exposed, but ${l.room || 'this room'}'s water level isn't set to Flooded in Claim setup.`);
+      if (l.section === 'interior' && z.s === 'out' && /\bdamaged\b|swollen/i.test(l.caption)) add(i, `shows damage, but ${l.room} is marked Not flooded.`);
+    });
+    const has = f => shown.some(l => !l.skip && f(l));
+    if (!has(l => l.section === 'address')) add(null, 'No address photo (posted number, or Front Risk confirmed with the insured).');
+    const missing = R.SIDES.filter(s => !has(l => l.room === `${s} Risk` || (l.grp === 'risk' && R.SIDES[l.side || 0] === s)));
+    if (missing.length) add(null, `Missing house sides: ${missing.join(', ')} Risk.`);
+    if (has(l => l.grp === 'garage')) { const g = R.SIDES.filter(s => !has(l => l.room === `${s} Detached Garage`)); if (g.length) add(null, `Missing detached garage sides: ${g.join(', ')}.`); }
+    for (const [zk, z] of Object.entries(pr.zones)) if (z.s === 'in' && z.d && has(l => zoneKey(l.level, l.room) === zk) && !has(l => zoneKey(l.level, l.room) === zk && l.section === 'interior' && new RegExp(`\\b${z.d} in\\.`).test(l.caption)))
+      add(null, `No photo of ${zk.split('/')[1]} states its ${z.d} in. water level.`);
+    return out;
+  }
+  const cap = s => s.charAt(0).toUpperCase() + s.slice(1).toLowerCase();
+  $('#phCheck').addEventListener('click', () => {
+    const found = checkGuide();
+    status(found.length ? `<b>${found.length} thing${found.length === 1 ? '' : 's'} to look at:</b><ul class="tp-issues">${found.map(f => `<li>${esc(f)}</li>`).join('')}</ul>` : '✓ Nothing found against the labeling guide. Still look over each caption yourself.');
+  });
+
   // ---------- outputs ----------
   const pad = n => String(n).padStart(3, '0');
   const clean = s => String(s || '').replace(/[\\/:*?"<>|\u0000-\u001f]+/g, ' ').replace(/\s+/g, ' ').trim();
-  const fileTitle = it => { const l = labels()[it.key] || {}; return clean(l.title || l.caption || 'Photo').slice(0, 70); };
+  const fileTitle = it => { const l = labels()[it.key] || {}; return clean(l.title || l.caption || 'Photo').slice(0, 110); };
   function fileNames() {
     const used = new Set();
     return items.map((it, i) => {
@@ -4846,7 +5189,8 @@ window.TRACKER_CONFIG = {
     const W = 612, LM = 31, RM = 563, IMG_R = 428, TXT_X = 434, TXT_W = 135;
     const insured = String(c.insured || '').toUpperCase(), takenBy = String((st.me && st.me.name) || '').toUpperCase();
     const firm = (st.sheetFirm || '').trim(), firmAddr = (st.sheetAddress || '').trim().split(/\n/).slice(0, 2);
-    const today = mdy(new Date()), pages = Math.ceil(items.length / 2);
+    const sheet = items.filter(it => !(L[it.key] || {}).skip), skipped = items.length - sheet.length;   // blurry photos are left out
+    const today = mdy(new Date()), pages = Math.ceil(sheet.length / 2);
     const SLOTS = [{ top: 107, h: 300 }, { top: 412, h: 297 }];
     for (let p = 0; p < pages; p++) {
       if (p) doc.addPage();
@@ -4863,8 +5207,8 @@ window.TRACKER_CONFIG = {
       doc.setDrawColor(120); doc.setLineWidth(0.6); doc.line(LM, 104, RM, 104);
       // photos
       for (let s2 = 0; s2 < 2; s2++) {
-        const i = p * 2 + s2; if (i >= items.length) break;
-        const it = items[i], l = L[it.key] || {}, slot = SLOTS[s2];
+        const i = p * 2 + s2; if (i >= sheet.length) break;
+        const it = sheet[i], l = L[it.key] || {}, slot = SLOTS[s2];
         const boxW = IMG_R - LM, scale = Math.min(boxW / it.w, slot.h / it.h), w = it.w * scale, h = it.h * scale;
         doc.addImage(await sheetJpeg(it), 'JPEG', LM + (boxW - w) / 2, slot.top, w, h, undefined, 'FAST');
         let y = slot.top + 48;
@@ -4888,7 +5232,7 @@ window.TRACKER_CONFIG = {
     }
     const pdf = doc.output('blob');
     await deliver(pdf, `${baseName()} photo sheet.pdf`);
-    status(`✓ Photo sheet with ${items.length} photos, 2 per page (${(pdf.size / 1048576).toFixed(1)} MB).` + (firm ? '' : ' Tip: add your firm\'s name and address under Settings → Photo captions so they print in the header.'));
+    status(`✓ Photo sheet with ${sheet.length} photos, 2 per page${skipped ? ` (${skipped} blurry left out)` : ''} (${(pdf.size / 1048576).toFixed(1)} MB).` + (firm ? '' : ' Tip: add your firm\'s name and address under Settings → Photo captions so they print in the header.'));
   });
 
   // ---------- entry point on the claim's Report tab ----------
@@ -4907,7 +5251,7 @@ window.TRACKER_CONFIG = {
     unifyRoomCaptions(); sortItems(); savePositions();
     return files.length;
   }
-  window.photos = { open, importFor, count: c => Object.keys((c && c.photoLabels) || {}).length, unify: () => { const n = unifyRoomCaptions(); save(); render(); return n; } };
+  window.photos = { open, importFor, tap: k => openTap(k), check: () => checkGuide(), count: c => Object.keys((c && c.photoLabels) || {}).length, unify: () => { const n = unifyRoomCaptions(); save(); render(); return n; } };
 })();
 </script>
 <script>
