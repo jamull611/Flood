@@ -44,23 +44,23 @@ async function device(b, opts, claims) {
   await PH.evaluate(() => { window.cloudSync.client().removeAllChannels && 0; for (const c of state.claims) c.adstratSeen = 'phone ' + Date.now(); persistLocal(); });
   await PC.evaluate(() => { for (const c of state.claims) c.adstratSeen = 'computer'; save(); }); await PC.waitForTimeout(2500);
   // computer schedules (like Apply dates to claims) and saves a plan
-  await PC.evaluate(() => { for (const c of state.claims.filter(c => c.id === 'a' || c.id === 'b')) { c.inspectDate = '2026-12-03'; c.inspectTime = '09:00'; c.status = 'Scheduled'; } state.lastPlan = { days: [{ date: '2026-12-03', stops: [{ id: 'a', eta: 540 }, { id: 'b', eta: 620 }] }], lodgings: [{ address: 'H', lat: 1, lng: 1 }], built: new Date().toISOString() }; save(); });
+  await PC.evaluate(() => { for (const c of state.claims.filter(c => c.id === 'a' || c.id === 'b')) { c.inspectDate = '2037-12-03'; c.inspectTime = '09:00'; c.status = 'Scheduled'; } state.lastPlan = { days: [{ date: '2037-12-03', stops: [{ id: 'a', eta: 540 }, { id: 'b', eta: 620 }] }], lodgings: [{ address: 'H', lat: 1, lng: 1 }], built: new Date().toISOString() }; save(); });
   await PC.waitForTimeout(2500);
   await PH.evaluate(() => window.cloudSync.syncNow()); await PH.waitForTimeout(800);
   const st = await PH.evaluate(() => document.querySelector('#saveNote') ? document.querySelector('#saveNote').textContent : '');
   console.log('   phone status:', st);
-  check('phone shows the scheduled dates after a sync', (await PH.evaluate(() => ['a', 'b'].map(id => claimById(id).inspectDate).join())) === '2026-12-03,2026-12-03', await PH.evaluate(() => JSON.stringify(['a', 'b'].map(id => [id, claimById(id).inspectDate]))));
+  check('phone shows the scheduled dates after a sync', (await PH.evaluate(() => ['a', 'b'].map(id => claimById(id).inspectDate).join())) === '2037-12-03,2037-12-03', await PH.evaluate(() => JSON.stringify(['a', 'b'].map(id => [id, claimById(id).inspectDate]))));
   check('phone has the plan', await PH.evaluate(() => !!state.lastPlan && state.lastPlan.days.length === 1));
   // Check sync on the phone
   await PH.click('[data-tab="settings"]').catch(() => { }); await PH.waitForTimeout(300);
   await PH.evaluate(() => document.querySelector('#csCheck').click()); await PH.waitForTimeout(1500);
   const out = await PH.textContent('#csCheckOut');
   check('Check sync: matches, 302 claims, 2 upcoming dates, same plan', /matches the cloud/.test(out) && /302 in the cloud, 302 on this device/.test(out) && /Upcoming inspection dates in the cloud: 2/.test(out), out);
-  await PH.evaluate(() => { claimById('k5').inspectDate = '2026-12-04'; claimById('k5').status = 'Scheduled'; save(); }); await PH.waitForTimeout(2500);
+  await PH.evaluate(() => { claimById('k5').inspectDate = '2037-12-04'; claimById('k5').status = 'Scheduled'; save(); }); await PH.waitForTimeout(2500);
   await PC.evaluate(() => window.cloudSync.syncNow()); await PC.waitForTimeout(1500);
-  check('a date set on the phone reaches the computer', (await PC.evaluate(() => claimById('k5').inspectDate)) === '2026-12-04');
+  check('a date set on the phone reaches the computer', (await PC.evaluate(() => claimById('k5').inspectDate)) === '2037-12-04');
   // a phone that missed a change (cursor ahead): Check sync repairs it
-  await PH.evaluate(() => { const c = claimById('a'); c.inspectDate = '2026-12-09'; persistLocal(); });
+  await PH.evaluate(() => { const c = claimById('a'); c.inspectDate = '2037-12-09'; persistLocal(); });
   await PH.evaluate(() => { localStorage.setItem('x', '1'); });
   console.log(`\n${ok} passed, ${bad} failed`, PC.errs, PH.errs); await b.close(); process.exit(0);
 })().catch(e => { console.error(e); process.exit(1); });
