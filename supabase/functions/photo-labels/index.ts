@@ -5,7 +5,7 @@
 // Setup (Supabase dashboard):
 //   1. Edge Functions > Secrets: add ANTHROPIC_API_KEY (from console.anthropic.com).
 //   2. Edge Functions > Deploy a new function > Via Editor, name "photo-labels", paste this file, Deploy.
-//      Leave "Verify JWT" ON: the app sends the signed-in user's token.
+//      Leave "Verify JWT with legacy secret" OFF: this function checks the sign-in itself (below).
 //   3. Run supabase/6-entitlements.sql and give yourself access (it explains how): only users listed there with
 //      ai_labels can use this (it bills your Anthropic account).
 import Anthropic from 'npm:@anthropic-ai/sdk@1.4.0';
