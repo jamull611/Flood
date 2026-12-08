@@ -16,8 +16,8 @@
 - Label with AI limited to `entitlements.ai_labels` (Josh only); app shows "(paid plan)" to others (v55).
 
 ## In progress
-- Josh still has to deploy the updated `supabase/functions/photo-labels/index.ts` (server-side paid check).
-  Steps 1–2 (6-entitlements.sql, his own entitlement row) are done.
+- (none) photo-labels function with the server-side paid check was deployed by Josh on 2026-12-08
+  (Verify JWT with legacy secret stays OFF; the function checks sign-in itself).
 
 ## Known issues
 - One test file failed once in a full run and passed on rerun (not identified); watch the Tests workflow.
@@ -32,5 +32,4 @@
 
 ## Next step
 Ask Josh whether to start App Store publishing prep: privacy policy page, in-app "Delete my account", reviewer demo
-account, App Store description and review notes (he was asked and hasn't answered). Also remind him to deploy the
-photo-labels function.
+account, App Store description and review notes (he was asked and hasn't answered).
