@@ -660,6 +660,7 @@ li.stop.drop-empty { border-style: dashed; text-align: center; color: var(--cp-t
         <h2>About</h2>
         <p class="muted small" style="margin:0">Claim Tracker version <b id="appVersion"></b>. If something acts up, include this number when you report it.</p>
         <button type="button" class="btn small" id="checkUpdate" style="margin-top:8px">↻ Check for update</button>
+        <p class="small" style="margin:8px 0 0"><a href="privacy.html" target="_blank" rel="noopener" id="privacyLink">Privacy policy</a></p>
       </div>
 
       <div class="panel">
@@ -2832,7 +2833,7 @@ $('#textCopy').addEventListener('click', async () => {
 // ---------- settings ----------
 ['sheetFirm', 'sheetAddress'].forEach(id => $('#' + id).addEventListener('input', e => { S()[id] = e.target.value; clearTimeout(renderSettings.t); renderSettings.t = setTimeout(save, 600); }));
 // Version: bump together with CACHE in sw.js on every release.
-const APP_VERSION = 56; window.APP_VERSION = APP_VERSION;
+const APP_VERSION = 57; window.APP_VERSION = APP_VERSION;
 $('#appVersion').textContent = APP_VERSION;
 // Check for update: fetch the newest page past any saved copy (the web host lets devices reuse a page for
 // up to 10 minutes), then reload if it's newer.
@@ -3350,6 +3351,7 @@ window.TRACKER_CONFIG = {
         <button class="btn" id="csCheck" title="Re-read everything from the cloud and compare">Check sync</button>
         <button class="btn" id="csPw">Change password</button>
         <button class="btn" id="csOutBtn">Sign out</button>
+        <button class="btn" id="csDelAcct">Delete my account</button>
       </div>
       <div id="csCheckOut" class="small" style="margin:6px 0;padding:8px 10px;border:1px solid var(--cp-border);border-radius:8px" hidden></div>
       <details id="csRecover" style="margin-top:6px">
@@ -3424,6 +3426,7 @@ window.TRACKER_CONFIG = {
       toast('Password changed.');
     });
     $('#csOutBtn').addEventListener('click', signOutFlow);
+    $('#csDelAcct').addEventListener('click', deleteAccountFlow);
     $('#csDeleted').addEventListener('click', showDeleted);
     $('#csSnaps').addEventListener('click', showSnapshots);
     $('#csRecList').addEventListener('click', onRecoverClick);
@@ -3467,6 +3470,25 @@ window.TRACKER_CONFIG = {
     await sb.auth.signOut();
     if (wipe) { await wipeDevice(); toast('Signed out and removed your claims from this device.'); }
     else toast('Signed out.');
+  }
+
+  // Delete my account (App Store / Google Play rule): removes the sign-in and everything stored in the cloud
+  // (every table cascades from auth.users), then clears this device.
+  async function deleteAccountFlow() {
+    if (!confirm('Delete your account?\n\nThis permanently deletes your sign-in and all your claims, photos labels, sketches and settings stored in the cloud. It can\'t be undone.')) return;
+    if (!confirm('Are you sure? Your cloud data will be gone for good. Claims are also removed from this device.')) return;
+    note('Deleting your account…');
+    let r, j = {};
+    try {
+      const { data } = await sb.auth.getSession(), jwt = data && data.session && data.session.access_token;
+      r = await fetch(cfg.supabaseUrl.replace(/\/+$/, '') + '/functions/v1/delete-account', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + jwt, apikey: cfg.supabaseAnonKey }, body: '{}' });
+      j = await r.json().catch(() => ({}));
+    } catch { return note('Couldn\'t reach the server. Check your internet and try again.'); }
+    if (!r.ok || !j.deleted) return note('Couldn\'t delete the account: ' + (j.error || ('server answered ' + r.status)) + '. Nothing was deleted.');
+    try { await sb.auth.signOut(); } catch { }
+    await wipeDevice();
+    note('Your account and its cloud data were deleted.');
+    toast('Account deleted.');
   }
 
   // ---------- recovery ----------
@@ -4304,6 +4326,9 @@ window.photoRules = (() => {
 (() => {
   const cfg = window.TRACKER_CONFIG || {};
   const FN_URL = cfg.supabaseUrl ? cfg.supabaseUrl.replace(/\/+$/, '') + '/functions/v1/photo-labels' : '';
+  // In the store apps (Capacitor) don't mention buying or a paid plan (App Store 3.1.3 / Play payments rules).
+  const STORE_APP = !!(window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform());
+  const offLabel = () => STORE_APP ? '✨ Label with AI (not on this account)' : '✨ Label with AI (paid plan)';
   const JSPDF_URL = 'https://cdn.jsdelivr.net/npm/jspdf@4.2.1/dist/jspdf.umd.min.js';
   // One batch at a time keeps within Anthropic's per-minute limits (new accounts have low ones).
   const BATCH = 8, SEND_PX = 1280, THUMB_PX = 240;
@@ -4676,7 +4701,7 @@ window.photoRules = (() => {
     const unl = items.filter(i => !labels()[i.key]).length;
     $('#phLabel').disabled = busy || !unl;
     $('#phLabel').classList.toggle('muted', aiAccess === false);
-    $('#phLabel').textContent = aiAccess === false ? '✨ Label with AI (paid plan)' : busy ? '✨ Labeling…' : unl ? `✨ Label ${unl} with AI` : '✨ All labeled';
+    $('#phLabel').textContent = aiAccess === false ? offLabel() : busy ? '✨ Labeling…' : unl ? `✨ Label ${unl} with AI` : '✨ All labeled';
     $('#phTap').disabled = $('#phCheck').disabled = $('#phZip').disabled = $('#phPdf').disabled = $('#phSort').disabled = $('#phClear').disabled = $('#phTidy').disabled = $('#phExportChat').disabled = busy || !items.length;
   }
   $('#phList').addEventListener('input', e => {
@@ -4754,7 +4779,7 @@ window.photoRules = (() => {
       } catch (e) { j = { error: 'No connection. Check your internet and try again.', retry: true }; }
       if (r && r.ok && Array.isArray(j.photos)) return j.photos.map(p => ({ ...p, item: batch[p.index - 1] })).filter(p => p.item);
       if (r && r.status === 404) throw new Error('Photo labeling isn\'t set up in Supabase yet (see README: photo-labels).');
-      if (r && r.status === 402) { aiAccess = false; const e = new Error(j.error || 'Label with AI is part of the paid plan.'); e.notPaid = true; throw e; }
+      if (r && r.status === 402) { aiAccess = false; const e = new Error(STORE_APP ? 'Label with AI isn\'t turned on for this account.' : (j.error || 'Label with AI is part of the paid plan.')); e.notPaid = true; throw e; }
       // Rate limits: wait as long as Anthropic asks, then carry on (up to 8 times). Other hiccups: 2 quick retries.
       if (j.retry && (j.rateLimited ? attempt < 8 : attempt < 2)) {
         const secs = j.rateLimited ? (j.retryAfter || 30) : 4 * (attempt + 1);
@@ -4766,7 +4791,7 @@ window.photoRules = (() => {
   }
   // Label with AI is a paid feature (entitlements table): ask once per sign-in whether this user has it.
   let aiAccess = null;   // null = not known yet
-  const paidNote = () => '✨ <b>Label with AI</b> is part of the paid plan. To label for free, use <b>🏷 Label by tapping</b>, or <b>📤 Export for labeling in chat</b> then <b>📥 Import captions</b>. ✨ Tidy captions, the photo sheet and the zip are free.';
+  const paidNote = () => (STORE_APP ? '✨ <b>Label with AI</b> isn\'t turned on for this account.' : '✨ <b>Label with AI</b> is part of the paid plan.') + ' To label for free, use <b>🏷 Label by tapping</b>, or <b>📤 Export for labeling in chat</b> then <b>📥 Import captions</b>. ✨ Tidy captions, the photo sheet and the zip are free.';
   async function checkAiAccess() {
     const cs = window.cloudSync, sb = cs && cs.client && cs.client(), u = cs && cs.user && cs.user();
     if (!sb || !u) { aiAccess = null; return; }
