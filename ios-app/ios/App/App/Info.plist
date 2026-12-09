@@ -4,6 +4,8 @@
 <dict>
   <key>NSCameraUsageDescription</key>
 	<string>The camera and LiDAR scanner measure rooms for your floor plan.</string>
+	<key>NSLocationWhenInUseUsageDescription</key>
+	<string>Your location is used to work out drive times for On my way and the route planner. It is only checked while you use those features.</string>
 	<key>NSPhotoLibraryAddUsageDescription</key>
 	<string>Videos of your room scans are saved to Photos so you can watch them later.</string>
 	<key>ITSAppUsesNonExemptEncryption</key>
