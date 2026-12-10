@@ -222,6 +222,8 @@ button.card:hover { outline: 2px solid var(--cp-highlight); }
 .card .v.good { color: var(--cp-success); }
 .panel { background: var(--cp-surface); border-radius: 16px; box-shadow: 0 0 2px rgba(0,0,0,0.12), 0 1px 2px rgba(0,0,0,0.14); overflow: hidden; }
 .toolbar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 12px; }
+/* AdStrat features show only for accounts Josh has allowed (entitlements.adstrat; see window.access). */
+html:not(.as-ok) .as-only { display: none !important; }
 #search { min-width: 260px; }
 
 /* ---------- today ---------- */
@@ -511,7 +513,7 @@ li.stop.drop-empty { border-style: dashed; text-align: center; color: var(--cp-t
     <div class="cards" id="cards"></div>
     <div class="toolbar">
       <button class="btn primary" data-new-claim>+ Add claim</button>
-      <button class="btn" id="syncAdstrat" title="Pull in claims from AdStrat">⟳ Sync from AdStrat</button>
+      <button class="btn as-only" id="syncAdstrat" title="Pull in claims from AdStrat">⟳ Sync from AdStrat</button>
       <input id="search" type="search" placeholder="Search insured, claim #, notes, address…">
       <select id="fEvent"><option value="">All events</option></select>
       <select id="fStatus"></select>
@@ -522,7 +524,7 @@ li.stop.drop-empty { border-style: dashed; text-align: center; color: var(--cp-t
       <span class="spacer"></span>
       <span class="muted small" id="countNote"></span>
     </div>
-    <div class="small" id="syncNote" style="margin:-4px 0 10px;color:var(--cp-text-soft)"></div>
+    <div class="small as-only" id="syncNote" style="margin:-4px 0 10px;color:var(--cp-text-soft)"></div>
     <div class="panel tablewrap desktop-only">
       <table id="claimsTable">
         <thead><tr>
@@ -681,7 +683,7 @@ li.stop.drop-empty { border-style: dashed; text-align: center; color: var(--cp-t
         <button class="btn small" id="resetFees">Reset to 2023 FEMA schedule</button>
       </div>
 
-      <div class="panel" id="asPanel">
+      <div class="panel as-only" id="asPanel">
         <h2>AdStrat sync</h2>
         <div id="extOn" style="display:none">
           <p style="margin-top:0"><span style="color:var(--cp-success);font-weight:600">✓ Chrome extension connected.</span> Click <b>⟳ Sync from AdStrat</b> on the Claims tab any time you're signed in to AdStrat in Chrome.</p>
@@ -1403,6 +1405,7 @@ function mergeAdstrat(list) {
 }
 const syncSummary = r => `AdStrat sync: ${r.added} added, ${r.updated} updated${r.statusChanged ? ` (${r.statusChanged} status change${r.statusChanged > 1 ? 's' : ''})` : ''}, ${r.same} unchanged.`;
 function runAdstratImport(text) {
+  if (!asOk()) return 'AdStrat import isn\'t turned on for this account.';
   let p;
   try { p = JSON.parse(text.slice(text.indexOf(AS_MARK) + AS_MARK.length)); } catch (e) { return 'That AdStrat data was incomplete. Click the bookmark on AdStrat and copy again.'; }
   const r = mergeAdstrat(p.claims || []);
@@ -1410,6 +1413,31 @@ function runAdstratImport(text) {
   save(); renderAll(); renderAdstrat();
   return syncSummary(r);
 }
+// AdStrat is only for accounts Josh allows: entitlements.adstrat (supabase/7-adstrat-access.sql).
+// Remembered per account on this device so it also works offline; signed out = hidden.
+const AS_ACCESS_KEY = 'adjusterClaimTracker.adstratAccess';
+const asOk = () => document.documentElement.classList.contains('as-ok');
+window.access = (() => {
+  const setAs = (on, uid) => {
+    document.documentElement.classList.toggle('as-ok', !!on);
+    try { if (uid) localStorage.setItem(AS_ACCESS_KEY, JSON.stringify({ uid, on: !!on })); else localStorage.removeItem(AS_ACCESS_KEY); } catch { }
+  };
+  try {   // last known answer for the account that owns this device's data
+    const c = JSON.parse(localStorage.getItem(AS_ACCESS_KEY) || 'null'), o = JSON.parse(localStorage.getItem('adjusterClaimTracker.owner') || 'null');
+    if (c && o && c.uid === o.id && c.on) document.documentElement.classList.add('as-ok');
+  } catch { }
+  async function refresh() {
+    const cs = window.cloudSync, sb = cs && cs.client && cs.client(), u = cs && cs.user && cs.user();
+    if (!sb || !u) { setAs(false); return; }
+    try {
+      // select('*') so this keeps working before the adstrat column exists (it just stays hidden)
+      const { data, error } = await sb.from('entitlements').select('*').maybeSingle();
+      if (error) return;   // offline or server hiccup: keep the last known answer
+      setAs(!!(data && data.adstrat), u.id);
+    } catch { }
+  }
+  return { refresh, adstrat: asOk };
+})();
 const hasExt = () => document.documentElement.hasAttribute('data-adstrat-ext');
 const BOOKMARK_JS = 'https://jamull611.github.io/Flood/adstrat-bookmark.js';
 // Phones can't always read the clipboard directly; this box takes a manual paste instead.
@@ -1461,6 +1489,7 @@ function askExtension() {
   });
 }
 async function syncViaExtension(auto) {
+  if (!asOk()) return { ok: false };
   const btn = $('#syncAdstrat'), note = $('#syncNote');
   btn.disabled = true; note.textContent = auto ? 'Automatic sync: pulling your claims from AdStrat…' : 'Pulling your claims from AdStrat…';
   try {
@@ -1487,7 +1516,7 @@ const AUTO_KEY = 'adjusterClaimTracker.adstratAuto';
 const autoOn = () => { try { return localStorage.getItem(AUTO_KEY) === '1'; } catch { return false; } };
 let autoRunning = false;
 async function runAutoSync() {
-  if (autoRunning || !hasExt()) return;
+  if (autoRunning || !hasExt() || !asOk()) return;
   autoRunning = true;
   let res = { ok: false };
   try {
@@ -1502,6 +1531,7 @@ async function runAutoSync() {
 }
 function wireAdstrat() {
   $('#syncAdstrat').addEventListener('click', async () => {
+    if (!asOk()) return;
     if (hasExt()) return syncViaExtension();
     let text = '';
     try { text = await navigator.clipboard.readText(); } catch (e) { }
@@ -2425,7 +2455,7 @@ function renderClaimTable(rows) {
       <td class="num">${hasNum(c.reserves) ? usd2(num(c.reserves)) : '–'}</td>
       <td class="num" title="${esc(c.why)}">${usd0(c.biller)}${ovr}${flag}</td>
       <td class="num">${usd2(c.pay)}</td>
-      <td><select class="st ${statusClass(c.status)}" data-status="${c.id}">${statusOpts}</select>${c.asStage ? `<div class="small muted" title="Latest AdStrat report">${esc(c.asStage)}</div>` : ''}</td>
+      <td><select class="st ${statusClass(c.status)}" data-status="${c.id}">${statusOpts}</select>${c.asStage ? `<div class="small muted as-only" title="Latest AdStrat report">${esc(c.asStage)}</div>` : ''}</td>
       <td>${prioBadge(c)}</td>
       <td>${inspText(c)} ${apptBadge(c)}</td>
       <td class="small">${c.fu ? fuText(c.fu) : ''}</td>
@@ -2506,7 +2536,7 @@ function fillForm() {
   if (!form.priority.value) form.priority.value = 'normal';
   sheetHead(c);
   $('#delClaim').style.display = editingId ? '' : 'none';
-  $('#asInfo').innerHTML = c.asId ? `<b>AdStrat</b> #${esc(c.asId)}${c.asClosed ? ' · Closed' : ''}${c.asStage ? ' · ' + esc(c.asStage) : ''}${c.asInvoice ? ' · Invoice ' + esc(c.asInvoice) : ''}<br>` +
+  $('#asInfo').innerHTML = c.asId ? `<span class="as-only"><b>AdStrat</b> #${esc(c.asId)}${c.asClosed ? ' · Closed' : ''}${c.asStage ? ' · ' + esc(c.asStage) : ''}${c.asInvoice ? ' · Invoice ' + esc(c.asInvoice) : ''}<br></span>` +
     [c.carrier, c.policyNo && 'Policy ' + c.policyNo, c.dol && 'DOL ' + fmtDate(c.dol), c.received && 'Received ' + fmtDate(c.received), c.examiner && 'Examiner ' + c.examiner, c.email].filter(Boolean).map(esc).join(' · ') +
     (c.asSynced ? `<br>Synced ${new Date(c.asSynced).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}` : '') : '';
   updateCalc();
@@ -2833,7 +2863,7 @@ $('#textCopy').addEventListener('click', async () => {
 // ---------- settings ----------
 ['sheetFirm', 'sheetAddress'].forEach(id => $('#' + id).addEventListener('input', e => { S()[id] = e.target.value; clearTimeout(renderSettings.t); renderSettings.t = setTimeout(save, 600); }));
 // Version: bump together with CACHE in sw.js on every release.
-const APP_VERSION = 57; window.APP_VERSION = APP_VERSION;
+const APP_VERSION = 59; window.APP_VERSION = APP_VERSION;
 $('#appVersion').textContent = APP_VERSION;
 // Check for update: fetch the newest page past any saved copy (the web host lets devices reuse a page for
 // up to 10 minutes), then reload if it's newer.
@@ -3019,7 +3049,7 @@ function importRows(text) {
   save(); renderAll();
   return `Imported ${added} claim${added === 1 ? '' : 's'}.` + (overrides ? ` ${overrides} kept their original biller as an override (didn't match the schedule).` : '');
 }
-$('#importPaste').addEventListener('click', () => { const v = $('#pasteBox').value; $('#importNote').textContent = v.includes(AS_MARK) ? runAdstratImport(v) : importRows(v); $('#pasteBox').value = ''; });
+$('#importPaste').addEventListener('click', () => { const v = $('#pasteBox').value; $('#importNote').textContent = v.includes(AS_MARK) && asOk() ? runAdstratImport(v) : importRows(v); $('#pasteBox').value = ''; });
 $('#csvFile').addEventListener('change', async e => { const f = e.target.files[0]; if (f) $('#importNote').textContent = importRows(await f.text()); e.target.value = ''; });
 $('#exportCsv').addEventListener('click', () => {
   const cols = [['Event', 'event'], ['Insured', 'insured'], ['Claim #', 'claimNo'], ['Type', 'type'], ['Priority', 'priority'], ['Reserves', 'reserves'], ['Gross Loss', 'grossLoss'], ['Biller', 'biller'], ['Pay', 'pay'], ['Status', 'status'], ['Days Since Update', 'days'], ['Last Update', 'lastUpdate'], ['Inspection Date', 'inspectDate'], ['Inspection Time', 'inspectTime'], ['Appointment', 'appt'], ['Next Contact', 'nextAt'], ['Contact Attempts', 'attempts'], ['Available From', 'availFrom'], ['Available Until', 'availTo'], ['Address', 'address'], ['Cell', 'cell'], ['Phone', 'phone'], ['Notes', 'notes']];
@@ -3801,7 +3831,7 @@ window.TRACKER_CONFIG = {
   let markReady;
   const whenReady = new Promise(r => { markReady = r; });
   function onAuth(event, session) {
-    authChain = authChain.then(() => handleAuth(event, session)).catch(e => console.error(e)).then(() => markReady());
+    authChain = authChain.then(() => handleAuth(event, session)).catch(e => console.error(e)).then(() => { markReady(); if (window.access) window.access.refresh(); });
   }
   // Waits until every change on this device has reached the cloud (or 30 seconds pass).
   async function flush() {

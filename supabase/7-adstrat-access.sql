@@ -1,0 +1,21 @@
+-- AdStrat features (Sync from AdStrat, the AdStrat settings, AdStrat details on claims) show only for accounts
+-- you allow. Run once: SQL Editor > New query > paste > Run. Needs 6-entitlements.sql first.
+--
+-- Give someone AdStrat (put the email they sign in to the tracker with; do this for yourself first):
+--
+--   insert into public.entitlements (user_id, adstrat, note)
+--   select id, true, 'adstrat' from auth.users where email = 'them@example.com'
+--   on conflict (user_id) do update set adstrat = true;
+--
+-- Take it away:
+--
+--   update public.entitlements set adstrat = false
+--   where user_id = (select id from auth.users where email = 'them@example.com');
+--
+-- See who has it:
+--   select u.email, e.adstrat, e.ai_labels from public.entitlements e join auth.users u on u.id = e.user_id;
+--
+-- Everyone else (including the App Store reviewer's demo account) never sees AdStrat.
+-- Users can still only read their own row (policy from 6-entitlements.sql); only you change rows.
+
+alter table public.entitlements add column if not exists adstrat boolean not null default false;
