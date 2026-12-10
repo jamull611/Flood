@@ -17,7 +17,7 @@ async function page(b, settings) {
   let P = await page(b, {});
   check('new user: pay formula boxes are empty', (await P.evaluate(() => ['sA', 'sB', 'sC', 'sD'].map(id => document.getElementById(id).value).join(''))) === '');
   check('new user: no pay cards', !/Total pay/.test(await P.textContent('#cards')) && /Total billed/.test(await P.textContent('#cards')));
-  check('new user: pay column shows a dash', (await P.evaluate(() => state.claims.map(enrich)[0].pay)) === 0 && /–/.test(await P.textContent('#tab-claims table tbody')));
+  check('new user: pay column shows a dash', (await P.evaluate(() => state.claims.map(enrich)[0].pay)) === 0 && /–/.test(await P.textContent('#tab-claims table tbody')) && !/\$0\.00/.test(await P.textContent('#claimsTable tfoot')), await P.textContent('#claimsTable tfoot'));
   await P.evaluate(() => showTab('settings')); await P.waitForTimeout(200);
   check('settings explain how to fill it in', /Fill in all four numbers/.test(await P.textContent('#payCheck')), await P.textContent('#payCheck'));
   for (const [id, v] of [['sA', '0.7'], ['sB', '5'], ['sC', '0.75'], ['sD', '0.95']]) { await P.fill('#' + id, v); await P.press('#' + id, 'Tab'); }

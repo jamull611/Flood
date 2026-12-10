@@ -2437,7 +2437,7 @@ function renderClaimTable(rows) {
       <td class="notes">${esc(c.notes).replace(/\n/g, '<br>')}</td></tr>`;
   }).join('');
   const tot = k => rows.reduce((a, c) => a + (k === 'reserves' ? num(c.reserves) : c[k]), 0);
-  $('#claimsTable tfoot').innerHTML = rows.length ? `<tr><td colspan="3">${rows.length} claim${rows.length === 1 ? '' : 's'} shown</td><td class="num">${usd2(tot('reserves'))}</td><td class="num">${usd0(tot('biller'))}</td><td class="num">${usd2(tot('pay'))}</td><td colspan="7"></td></tr>` : '';
+  $('#claimsTable tfoot').innerHTML = rows.length ? `<tr><td colspan="3">${rows.length} claim${rows.length === 1 ? '' : 's'} shown</td><td class="num">${usd2(tot('reserves'))}</td><td class="num">${usd0(tot('biller'))}</td><td class="num">${paySet() ? usd2(tot('pay')) : '–'}</td><td colspan="7"></td></tr>` : '';
 }
 function renderClaimCards(rows) {
   $('#claimsTable tbody').innerHTML = ''; $('#claimsTable tfoot').innerHTML = '';
