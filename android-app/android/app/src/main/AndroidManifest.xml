@@ -44,8 +44,7 @@
     <!-- Permissions -->
 
     <uses-permission android:name="android.permission.INTERNET" />
-    <!-- Send texts from this phone's number (On my way, and the Text button) -->
-    <uses-permission android:name="android.permission.SEND_SMS" />
+    <!-- SEND_SMS is only in the GitHub download (src/direct/AndroidManifest.xml); the Play version opens Messages. -->
     <!-- Drive time while On my way is running; nothing is tracked otherwise -->
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />

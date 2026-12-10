@@ -51,6 +51,7 @@ public class TrackerNativePlugin extends Plugin {
         try { r.put("version", getContext().getPackageManager().getPackageInfo(getContext().getPackageName(), 0).versionName); }
         catch (Exception e) { r.put("version", "?"); }
         r.put("sms", getPermissionState("sms") == PermissionState.GRANTED);
+        r.put("directSms", BuildConfig.DIRECT_SMS);
         r.put("location", getPermissionState("location") == PermissionState.GRANTED);
         call.resolve(r);
     }
@@ -58,6 +59,7 @@ public class TrackerNativePlugin extends Plugin {
     // ---------- texting ----------
     @PluginMethod
     public void sendSms(PluginCall call) {
+        if (!BuildConfig.DIRECT_SMS) { openComposer(call); return; }
         if (getPermissionState("sms") != PermissionState.GRANTED) { requestPermissionForAlias("sms", call, "afterSmsPermission"); return; }
         doSend(call);
     }
@@ -66,6 +68,16 @@ public class TrackerNativePlugin extends Plugin {
     private void afterSmsPermission(PluginCall call) {
         if (getPermissionState("sms") != PermissionState.GRANTED) { call.reject("Texting permission was not allowed", "denied"); return; }
         doSend(call);
+    }
+
+    // Play version: open Messages with the text filled in. "opened" tells the page it wasn't sent yet.
+    private void openComposer(PluginCall call) {
+        String to = call.getString("to", ""), body = call.getString("body", "");
+        if (Sms.digits(to).replace("+", "").length() < 10) { call.reject("No valid phone number", "failed"); return; }
+        try {
+            getContext().startActivity(Sms.composer(to, body));
+            JSObject r = new JSObject(); r.put("ok", true); r.put("opened", true); call.resolve(r);
+        } catch (ActivityNotFoundException e) { call.reject("No texting app found on this phone", "failed"); }
     }
 
     private void doSend(PluginCall call) {
@@ -81,7 +93,7 @@ public class TrackerNativePlugin extends Plugin {
     @PluginMethod
     public void startTrip(PluginCall call) {
         if (getPermissionState("location") != PermissionState.GRANTED) { requestPermissionForAlias("location", call, "tripPermissions"); return; }
-        if (getPermissionState("sms") != PermissionState.GRANTED) { requestPermissionForAlias("sms", call, "tripPermissions"); return; }
+        if (BuildConfig.DIRECT_SMS && getPermissionState("sms") != PermissionState.GRANTED) { requestPermissionForAlias("sms", call, "tripPermissions"); return; }
         if (Build.VERSION.SDK_INT >= 33 && getPermissionState("notifications") != PermissionState.GRANTED && !call.getBoolean("askedNotifications", false)) {
             call.getData().put("askedNotifications", true);
             requestPermissionForAlias("notifications", call, "tripPermissions");
@@ -93,7 +105,7 @@ public class TrackerNativePlugin extends Plugin {
     @PermissionCallback
     private void tripPermissions(PluginCall call) {
         if (getPermissionState("location") != PermissionState.GRANTED) { call.reject("Location permission was not allowed", "location"); return; }
-        if (getPermissionState("sms") != PermissionState.GRANTED) { call.reject("Texting permission was not allowed", "sms"); return; }
+        if (BuildConfig.DIRECT_SMS && getPermissionState("sms") != PermissionState.GRANTED) { call.reject("Texting permission was not allowed", "sms"); return; }
         startTrip(call);
     }
 

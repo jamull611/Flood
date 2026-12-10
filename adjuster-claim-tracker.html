@@ -2866,7 +2866,7 @@ $('#textCopy').addEventListener('click', async () => {
 // ---------- settings ----------
 ['sheetFirm', 'sheetAddress'].forEach(id => $('#' + id).addEventListener('input', e => { S()[id] = e.target.value; clearTimeout(renderSettings.t); renderSettings.t = setTimeout(save, 600); }));
 // Version: bump together with CACHE in sw.js on every release.
-const APP_VERSION = 60; window.APP_VERSION = APP_VERSION;
+const APP_VERSION = 61; window.APP_VERSION = APP_VERSION;
 $('#appVersion').textContent = APP_VERSION;
 // Check for update: fetch the newest page past any saved copy (the web host lets devices reuse a page for
 // up to 10 minutes), then reload if it's newer.
@@ -3925,6 +3925,7 @@ window.TRACKER_CONFIG = {
   const clock = d => new Date(d).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
   const navHref = a => 'https://www.google.com/maps/dir/?api=1&travelmode=driving&dir_action=navigate&destination=' + encodeURIComponent(a);
 
+  let directSms = true;   // false in the Google Play version of the Android app
   // Reminders waiting on this device: { claimId: { fireAt, eta, min, rid?, local? } }
   let pending = {};
   try { pending = JSON.parse(localStorage.getItem(OMW_KEY)) || {}; } catch { }
@@ -4054,7 +4055,7 @@ window.TRACKER_CONFIG = {
 
   function badge(id) {
     const p = pending[id]; if (!p) return '';
-    if (p.native) return ` · <span class="omw-badge">🚗 On my way: texting at ${LEAD_MIN} min out</span> <a href="#" data-omw-cancel="${esc(id)}" class="small">cancel</a>`;
+    if (p.native) return ` · <span class="omw-badge">🚗 On my way: ${directSms ? 'texting' : 'text reminder'} at ${LEAD_MIN} min out</span> <a href="#" data-omw-cancel="${esc(id)}" class="small">cancel</a>`;
     return ` · <span class="omw-badge">🔔 text at ${clock(p.fireAt)} (arrive ~${clock(p.eta)})</span> <a href="#" data-omw-cancel="${esc(id)}" class="small">cancel</a>`;
   }
 
@@ -4086,7 +4087,8 @@ window.TRACKER_CONFIG = {
       return;
     }
     pending[c.id] = { native: true, started: new Date().toISOString() }; savePending(); refresh();
-    toast(`🚗 On my way. I'll text ${esc(c.insured || 'them')} when you're about ${LEAD_MIN} minutes out (10-second warning to cancel).`, 6000);
+    toast(directSms ? `🚗 On my way. I'll text ${esc(c.insured || 'them')} when you're about ${LEAD_MIN} minutes out (10-second warning to cancel).`
+      : `🚗 On my way. When you're about ${LEAD_MIN} minutes out, a notification pops up: tap it to text ${esc(c.insured || 'them')}.`, 6000);
     N('openNavigation', { lat: c.lat, lng: c.lng, address: c.address }).catch(() => { window.open(navHref(c.address), '_blank'); });
   }
   // Android blocks texting for apps installed from a file until "Allow restricted settings" is turned on.
@@ -4200,6 +4202,8 @@ window.TRACKER_CONFIG = {
   })();
 
   if (NATIVE) {
+    // The Google Play version can't send texts on its own: it opens Messages ready to send (info.directSms false).
+    N('info').then(i => { if (i && i.directSms === false) { directSms = false; omwPanelText(); const b = $('#textSms'); if (b && b.nextElementSibling) b.nextElementSibling.textContent = 'Opens Messages with your text ready and logs it on the claim.'; } }).catch(() => { });
     const btn = $('#textSms');
     btn.textContent = '💬 Send text';
     if (btn.nextElementSibling) btn.nextElementSibling.textContent = 'Sends from your phone number and logs it on the claim.';
@@ -4209,13 +4213,13 @@ window.TRACKER_CONFIG = {
       if (!to || !body) { toast('Add a number and a message first.'); return; }
       if (textState.tpl === 'offer' && !textState.slots.length) { toast('No times picked yet.'); return; }
       btn.classList.add('disabled');
-      try { await N('sendSms', { to, body }); logText(); textDlg.close(); toast('✓ Text sent and logged.'); }
+      try { const r = await N('sendSms', { to, body }); logText(); textDlg.close(); toast(r && r.opened ? 'Messages opened with your text. Tap Send there. (Logged on the claim.)' : '✓ Text sent and logged.', r && r.opened ? 6000 : 3000); }
       catch (err) { if (isSmsBlocked(err)) { textDlg.close(); showSmsHelp(); } else toast('Couldn\'t send: ' + esc((err && err.message) || 'unknown error'), 6000); }
       finally { btn.classList.remove('disabled'); }
     }, true);
     const panel = $('#omwPanel');
     if (panel) {
-      panel.querySelector('p').innerHTML = `Tap <b>🚗 On my way</b> on today's inspections. Google Maps starts, and when you're about ${LEAD_MIN} minutes away the app texts the insured from your number on its own. You get a 10-second warning with <b>Cancel</b> first, and the text is logged on the claim.`;
+      omwPanelText();
       const t = $('#omwTest'), note = $('#omwTestNote');
       const fresh = t.cloneNode(true); t.replaceWith(fresh);
       fresh.textContent = '📱 Send a test text to my own number';
@@ -4223,7 +4227,7 @@ window.TRACKER_CONFIG = {
         const me = S().me.phone;
         if (!me) { note.textContent = 'Add your cell under "You (for text messages)" first.'; return; }
         note.textContent = 'Sending…';
-        try { await N('sendSms', { to: me, body: 'Claim Tracker test: texting from this app works.' }); note.textContent = '✓ Sent. Check your messages.'; }
+        try { const r = await N('sendSms', { to: me, body: 'Claim Tracker test: texting from this app works.' }); note.textContent = r && r.opened ? '✓ Messages opened with the test text. Tap Send there.' : '✓ Sent. Check your messages.'; }
         catch (err) { if (isSmsBlocked(err)) { note.textContent = 'Texting is blocked by Android. Follow the steps shown, then try again.'; showSmsHelp(); } else note.textContent = 'Couldn\'t send: ' + ((err && err.message) || 'unknown error'); }
       });
     }
@@ -4231,6 +4235,11 @@ window.TRACKER_CONFIG = {
     document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') collectNative(); });
   }
 
+  function omwPanelText() {
+    const panel = $('#omwPanel'), p = panel && panel.querySelector('p'); if (!p || !NATIVE) return;
+    p.innerHTML = directSms ? `Tap <b>🚗 On my way</b> on today's inspections. Google Maps starts, and when you're about ${LEAD_MIN} minutes away the app texts the insured from your number on its own. You get a 10-second warning with <b>Cancel</b> first, and the text is logged on the claim.`
+      : `Tap <b>🚗 On my way</b> on today's inspections. Google Maps starts, and when you're about ${LEAD_MIN} minutes away a notification pops up. Tap it and Messages opens with the text ready to send.`;
+  }
   window.omw = { start, cancel, badge, openTwenty, pending: () => ({ ...pending }), native: NATIVE };
   refresh();
 })();

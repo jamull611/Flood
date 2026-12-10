@@ -2,6 +2,8 @@ package com.jamull611.claimtracker;
 
 import android.Manifest;
 import android.content.Context;
+import android.content.Intent;
+import android.net.Uri;
 import android.content.pm.PackageManager;
 import android.os.Build;
 import android.telephony.SmsManager;
@@ -10,7 +12,7 @@ import androidx.core.content.ContextCompat;
 
 import java.util.ArrayList;
 
-/** Sends a text from this phone's own number. */
+/** Sends a text from this phone's own number (GitHub download), or opens Messages with it ready (Play). */
 final class Sms {
     private Sms() { }
 
@@ -33,5 +35,12 @@ final class Sms {
         ArrayList<String> parts = sms.divideMessage(body);
         if (parts.size() > 1) sms.sendMultipartTextMessage(num, null, parts, null, null);
         else sms.sendTextMessage(num, null, body, null, null);
+    }
+
+    /** Opens the phone's texting app with the number and message filled in; the user taps Send. */
+    static Intent composer(String to, String body) {
+        return new Intent(Intent.ACTION_SENDTO, Uri.parse("smsto:" + Uri.encode(digits(to))))
+            .putExtra("sms_body", body == null ? "" : body)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
     }
 }
