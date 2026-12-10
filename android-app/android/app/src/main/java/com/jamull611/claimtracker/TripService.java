@@ -167,6 +167,7 @@ public class TripService extends Service {
 
     // ---------- countdown and sending ----------
     private void startCountdown(int minutes) {
+        if (!BuildConfig.DIRECT_SMS) { prefs(this).edit().putInt("sendMin", minutes).apply(); sendNow(minutes); return; }
         counting = true;
         countdown = prefs(this).getInt("delaySec", 10);
         prefs(this).edit().putInt("sendMin", minutes).apply();
@@ -192,6 +193,21 @@ public class TripService extends Service {
         int m = minutes != null ? minutes : p.getInt("lastMin", p.getInt("leadMin", 20));
         if (m < 1) m = p.getInt("leadMin", 20);
         String body = message(p, m), to = p.getString("phone", ""), who = p.getString("insured", "");
+        if (!BuildConfig.DIRECT_SMS) {   // Play version: a notification that opens Messages with the text ready
+            PendingIntent pi = PendingIntent.getActivity(this, 4, Sms.composer(to, body), PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+            Notification n = new NotificationCompat.Builder(this, CH_ALERT)
+                    .setSmallIcon(R.drawable.ic_stat_trip)
+                    .setContentTitle("About " + m + " min from " + who + ": tap to text them")
+                    .setContentText(body)
+                    .setStyle(new NotificationCompat.BigTextStyle().bigText(body))
+                    .setPriority(NotificationCompat.PRIORITY_HIGH)
+                    .setAutoCancel(true).setContentIntent(pi)
+                    .build();
+            getSystemService(NotificationManager.class).notify(NOTIF_DONE, n);
+            clearTrip(this);
+            stop();
+            return;
+        }
         try {
             Sms.send(this, to, body);
             Sent.record(this, p.getString("claimId", ""), to, body, true, null);

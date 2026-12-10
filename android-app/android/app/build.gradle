@@ -17,8 +17,31 @@ android {
             ignoreAssetsPattern = '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
         }
     }
+    buildFeatures { buildConfig = true }
+    // Two versions of the app:
+    //   direct: the download from GitHub; sends texts from the phone on its own (SEND_SMS).
+    //   play:   Google Play; Play doesn't allow SEND_SMS, so texts open the Messages app ready to send.
+    flavorDimensions = ["store"]
+    productFlavors {
+        direct { dimension "store"; buildConfigField "boolean", "DIRECT_SMS", "true" }
+        play { dimension "store"; buildConfigField "boolean", "DIRECT_SMS", "false" }
+    }
+    // The Play upload key comes from GitHub secrets (see .github/workflows/android.yml); without it, release
+    // builds are unsigned.
+    signingConfigs {
+        upload {
+            def ks = System.getenv('UPLOAD_KEYSTORE')
+            if (ks && file(ks).exists()) {
+                storeFile file(ks)
+                storePassword System.getenv('UPLOAD_KEYSTORE_PASSWORD')
+                keyAlias System.getenv('UPLOAD_KEY_ALIAS') ?: 'upload'
+                keyPassword System.getenv('UPLOAD_KEY_PASSWORD') ?: System.getenv('UPLOAD_KEYSTORE_PASSWORD')
+            }
+        }
+    }
     buildTypes {
         release {
+            if (signingConfigs.upload.storeFile) signingConfig signingConfigs.upload
             minifyEnabled false
             proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
         }

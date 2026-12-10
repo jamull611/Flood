@@ -1,11 +1,18 @@
 # Builds the Android app and publishes it as a download:
 #   https://github.com/jamull611/Flood/releases/download/android-latest/claim-tracker.apk
 # Runs when anything in android-app/ changes, or by hand (Actions > Android app > Run workflow).
+# Two versions are built:
+#   - the GitHub download (APK, "direct": texts on its own), published as the android-latest release;
+#   - the Google Play version (AAB, "play": opens Messages to text), attached to the run as "play-store-bundle"
+#     when the upload key secrets are set: UPLOAD_KEYSTORE_B64 (the .jks file in base64), UPLOAD_KEYSTORE_PASSWORD.
+# Pull requests only check that both build; nothing is published.
 name: Android app
 
 on:
   push:
     branches: [main]
+    paths: ['android-app/**', '.github/workflows/android.yml']
+  pull_request:
     paths: ['android-app/**', '.github/workflows/android.yml']
   workflow_dispatch:
 
@@ -13,12 +20,14 @@ permissions:
   contents: write   # to publish the download
 
 concurrency:
-  group: android-app
+  group: android-app-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
   build:
     runs-on: ubuntu-latest
+    env:
+      HAS_KEY: ${{ secrets.UPLOAD_KEYSTORE_B64 != '' && 'yes' || 'no' }}
     steps:
       - uses: actions/checkout@v4
 
@@ -56,17 +65,39 @@ jobs:
           npm ci
           npx cap sync android
 
-      - name: Build the app file
+      - name: Build the app file (GitHub download)
         working-directory: android-app/android
         run: |
           chmod +x gradlew
-          ./gradlew assembleDebug -PversionCode=${{ github.run_number }} --no-daemon --stacktrace
+          ./gradlew assembleDirectDebug -PversionCode=${{ github.run_number }} --no-daemon --stacktrace
+
+      - name: Build the Google Play version
+        working-directory: android-app/android
+        env:
+          UPLOAD_KEYSTORE_B64: ${{ secrets.UPLOAD_KEYSTORE_B64 }}
+          UPLOAD_KEYSTORE_PASSWORD: ${{ secrets.UPLOAD_KEYSTORE_PASSWORD }}
+        run: |
+          if [ -n "$UPLOAD_KEYSTORE_B64" ]; then
+            export UPLOAD_KEYSTORE="$RUNNER_TEMP/upload.jks"
+            printf '%s' "$UPLOAD_KEYSTORE_B64" | base64 -d > "$UPLOAD_KEYSTORE"
+          fi
+          ./gradlew bundlePlayRelease -PversionCode=${{ github.run_number }} --no-daemon --stacktrace
+          rm -f "$RUNNER_TEMP/upload.jks"
+          ls -l app/build/outputs/bundle/playRelease/
+
+      - name: Keep the Google Play file (download it from this run's Summary page)
+        if: github.event_name != 'pull_request' && env.HAS_KEY == 'yes'
+        uses: actions/upload-artifact@v4
+        with:
+          name: play-store-bundle-${{ github.run_number }}
+          path: android-app/android/app/build/outputs/bundle/playRelease/*.aab
 
       - name: Publish the download
+        if: github.event_name != 'pull_request'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          cp android-app/android/app/build/outputs/apk/debug/app-debug.apk claim-tracker.apk
+          cp android-app/android/app/build/outputs/apk/direct/debug/app-direct-debug.apk claim-tracker.apk
           gh release delete android-latest --yes --cleanup-tag || true
           gh release create android-latest claim-tracker.apk \
             --title "Claim Tracker for Android (build ${{ github.run_number }})" \
