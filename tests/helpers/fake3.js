@@ -11,8 +11,9 @@
     update(p) { this.op = 'update'; this.patch = p; return this; }
     delete() { this.op = 'delete'; return this; }
     then(res, rej) {
-      // paid features: the test user has AI labeling unless a test sets window.__aiLabels = false
-      if (this.t === 'entitlements') return Promise.resolve({ data: window.__aiLabels === false ? null : { ai_labels: true, paid_until: null }, error: null }).then(res, rej); return window.__db({ op: this.op, table: this.t, f: this.f, rows: this.rows, patch: this.patch, user: session && session.user.id })
+      // paid features: the test user has AI labeling unless a test sets window.__aiLabels = false,
+      // and AdStrat unless a test sets window.__adstrat = false
+      if (this.t === 'entitlements') return Promise.resolve({ data: { ai_labels: window.__aiLabels !== false, paid_until: null, adstrat: window.__adstrat !== false }, error: null }).then(res, rej); return window.__db({ op: this.op, table: this.t, f: this.f, rows: this.rows, patch: this.patch, user: session && session.user.id })
       .then(r => ({ data: this.one ? (r.data[0] || null) : r.data, error: r.error || null })).then(res, rej); }
   }
   const auth = { onAuthStateChange: f => { listeners.push(f); setTimeout(() => f('INITIAL_SESSION', session), 0); return { data: { subscription: { unsubscribe() { } } } }; },
