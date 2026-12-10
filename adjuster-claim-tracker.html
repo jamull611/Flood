@@ -2531,7 +2531,7 @@ function openClaim(id, pane) {
   if (!id) setTimeout(() => form.insured.focus(), 50);
 }
 function fillForm() {
-  const c = editingId ? claimById(editingId) : { event: $('#fEvent').value || (S().events.at(-1) || {}).name || '', type: 'standard', status: 'Need to Contact', priority: 'normal', lastUpdate: todayISO() };
+  const c = editingId ? claimById(editingId) : { event: $('#fEvent').value || (S().events[S().events.length - 1] || {}).name || '', type: 'standard', status: 'Need to Contact', priority: 'normal', lastUpdate: todayISO() };
   form.reset();
   [...form.status.options].forEach(o => { if (!STATUSES.includes(o.value)) o.remove(); });
   if (c.status && !STATUSES.includes(c.status)) form.status.insertAdjacentHTML('afterbegin', `<option>${esc(c.status)}</option>`);
@@ -2866,7 +2866,7 @@ $('#textCopy').addEventListener('click', async () => {
 // ---------- settings ----------
 ['sheetFirm', 'sheetAddress'].forEach(id => $('#' + id).addEventListener('input', e => { S()[id] = e.target.value; clearTimeout(renderSettings.t); renderSettings.t = setTimeout(save, 600); }));
 // Version: bump together with CACHE in sw.js on every release.
-const APP_VERSION = 61; window.APP_VERSION = APP_VERSION;
+const APP_VERSION = 62; window.APP_VERSION = APP_VERSION;
 $('#appVersion').textContent = APP_VERSION;
 // Check for update: fetch the newest page past any saved copy (the web host lets devices reuse a page for
 // up to 10 minutes), then reload if it's newer.
