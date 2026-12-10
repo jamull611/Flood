@@ -79,7 +79,10 @@ const wait = ms => new Promise(r => setTimeout(r, ms));
   await Q.click('[data-omw="c1"]'); await wait(1500);
   const txt4 = (await Q.textContent('#omwBody')).replace(/\s+/g, ' ');
   check('without cloud/notifications: explains it only works with the app open', /only works while this app stays open/.test(txt4), txt4);
-  await Q.evaluate(() => { const k = 'adjusterClaimTracker.omw', p = JSON.parse(localStorage.getItem(k)); p.c1.fireAt = new Date(Date.now() - 1000).toISOString(); localStorage.setItem(k, JSON.stringify(p)); });
+  // Make the reminder due, then reopen the app. The new page gets the saved reminder from an init script: with file://
+  // pages Chromium can reload before the old page's localStorage writes reach disk (seen on busy test machines).
+  const due = await Q.evaluate(() => { const k = 'adjusterClaimTracker.omw', p = JSON.parse(localStorage.getItem(k)); p.c1.fireAt = new Date(Date.now() - 1000).toISOString(); localStorage.setItem(k, JSON.stringify(p)); return JSON.stringify(p); });
+  await Q.context().addInitScript(v => localStorage.setItem('adjusterClaimTracker.omw', v), due);
   await Q.reload(); await Q.waitForFunction(() => document.querySelector('#textDlg').open, null, { timeout: 5000 }).catch(() => { });
   const st4 = await Q.evaluate(() => ({ open: document.querySelector('#textDlg').open, tpl: (document.querySelector('#tplPick .active') || {}).textContent, pending: localStorage.getItem('adjusterClaimTracker.omw'), omwDlg: document.querySelector('#omwDlg').open }));
   check('in-app reminder fires when due and opens the text', st4.open && /On my way/.test(st4.tpl || ''), JSON.stringify(st4));
