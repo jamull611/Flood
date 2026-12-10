@@ -30,7 +30,8 @@ secrets (not in code, tests, issues, commits or notes).
   route planner (`buildPlan`, `renderPlan`, `planMove`, `retimeDay`), On my way (`window.omw`), photos
   (`window.photos`), sketch + contents (`window.sketch`, `window.contents`), error reports (`window.errlog`).
 - `supabase/`: `schema.sql`, numbered SQL files (2 backups, 3 reminders, 4 errors, 5 error-alert hook,
-  6 entitlements), `functions/` (photo-labels, photo-proxy, reminders, error-alert).
+  6 entitlements, 7 adstrat access, 8 sign-up alert), `functions/` (photo-labels, photo-proxy, reminders, error-alert,
+  delete-account, signup-alert).
 - `tests/`: Playwright tests (`*.test.js`), `run.js`, `helpers/` (env paths, stand-in Supabase clients fake2/fake3,
   generated test photos). Test output goes to `tests/.out` (ignored).
 - `notes/bug-watch.md`: rules for the "Flood bug watch" Claude routine (app errors become `app-error` issues).
