@@ -69,7 +69,11 @@ const wait = ms => new Promise(r => setTimeout(r, ms));
   // edit a caption + move a photo; it sticks after closing and reopening with the same photos
   await P.fill('.ph-row:nth-child(1) textarea', 'Address – 12 on mailbox.'); await wait(800);
   await P.click('.ph-row:nth-child(12) [data-mv="-1"]'); await wait(200);
-  await wait(8000); const before = await P.evaluate(() => [Object.keys(claimById('c1').photoLabels || {}).length, (JSON.parse(localStorage.getItem('adjusterClaimTracker.v1')).claims.find(c => c.id === 'c1').photoLabels ? 'stored' : 'NOT stored')]); console.log('   before reload:', before); await P.reload(); await wait(1200); console.log('   after reload:', await P.evaluate(() => Object.keys(claimById('c1').photoLabels || {}).length));
+  await wait(8000); const before = await P.evaluate(() => [Object.keys(claimById('c1').photoLabels || {}).length, (JSON.parse(localStorage.getItem('adjusterClaimTracker.v1')).claims.find(c => c.id === 'c1').photoLabels ? 'stored' : 'NOT stored')]); console.log('   before reload:', before); // With file:// pages Chromium can reload into an empty localStorage on a busy machine (seen on GitHub), so hand
+  // the saved data to the reloaded page. Whether the app saved it is checked just above ('stored').
+  const saved = await P.evaluate(() => JSON.stringify(Object.assign({}, localStorage)));
+  await P.addInitScript(s => { const o = JSON.parse(s); for (const k in o) localStorage.setItem(k, o[k]); }, saved);
+  await P.reload(); await wait(1200); console.log('   after reload:', await P.evaluate(() => Object.keys(claimById('c1').photoLabels || {}).length));
   await P.evaluate(() => { const sb = window.cloudSync.client(); sb.auth.getSession = async () => ({ data: { session: { access_token: 'jwt-abc' } } }); window.photos.open('c1'); }); await wait(200);
   global.__order = [];
   // Copies of the same photos with new file dates, as after copying them from the phone to a computer

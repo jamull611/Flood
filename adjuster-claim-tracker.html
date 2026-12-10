@@ -667,7 +667,7 @@ li.stop.drop-empty { border-style: dashed; text-align: center; color: var(--cp-t
 
       <div class="panel">
         <h2>Pay formula</h2>
-        <div class="row">Pay = (((Biller × <input type="number" step="0.01" id="sA" style="width:70px">) − $<input type="number" step="0.5" id="sB" style="width:60px">) × <input type="number" step="0.01" id="sC" style="width:70px">) × <input type="number" step="0.01" id="sD" style="width:70px"></div>
+        <div class="row">Pay = (((Biller × <input type="number" step="0.01" id="sA" placeholder="0.70" style="width:70px">) − $<input type="number" step="0.5" id="sB" placeholder="5" style="width:60px">) × <input type="number" step="0.01" id="sC" placeholder="0.75" style="width:70px">) × <input type="number" step="0.01" id="sD" placeholder="0.95" style="width:70px"></div>
         <div class="muted small" id="payCheck"></div>
         <h2 style="margin-top:20px">Events</h2>
         <div class="muted small" style="margin-bottom:8px">Date of loss decides which FEMA fee schedule applies. Only the 2023 schedule (DOL on/after 10/1/2023) is loaded.</div>
@@ -1018,7 +1018,7 @@ function defaults() {
   return {
     claims: [],
     settings: {
-      pay: { a: 0.7, b: 5, c: 0.75, d: 0.95 },
+      pay: { a: null, b: null, c: null, d: null },   // each adjuster fills in their own split (Settings > Pay formula)
       supplementalFee: 510,
       fees: clone(FEE_2023),
       events: [{ name: 'Helene', dol: '2024-09-26' }, { name: 'Milton', dol: '2024-10-09' }],
@@ -1108,8 +1108,10 @@ function feeFor(c) {
   }
   return { fee: 0, why: '' };
 }
+// Pay shows only after the adjuster fills in all four numbers of their pay formula.
+const paySet = () => { const p = S().pay || {}; return ['a', 'b', 'c', 'd'].every(k => hasNum(p[k])); };
 function payFor(fee) {
-  if (!fee) return 0;
+  if (!fee || !paySet()) return 0;
   const p = S().pay;
   return Math.round((((fee * p.a) - p.b) * p.c) * p.d * 100) / 100;
 }
@@ -2399,9 +2401,10 @@ function renderCards(all) {
     ['No update 14+ days', stale.length, stale.length ? 'bad' : 'good'],
     ['Revision requests', all.filter(c => c.status === 'Revision Request').length, all.some(c => c.status === 'Revision Request') ? 'bad' : ''],
     ['Total billed', usd0(sum(all, 'biller')), ''],
-    ['Total pay', usd2(sum(all, 'pay')), ''],
-    ['Pay received', usd2(sum(paid, 'pay')), 'good'],
-    ['Pay pending', usd2(sum(all.filter(c => c.status !== 'Paid'), 'pay')), '']
+    ...(paySet() ? [
+      ['Total pay', usd2(sum(all, 'pay')), ''],
+      ['Pay received', usd2(sum(paid, 'pay')), 'good'],
+      ['Pay pending', usd2(sum(all.filter(c => c.status !== 'Paid'), 'pay')), '']] : [])
   ];
   $('#cards').innerHTML = cards.map(([k, v, cls]) => `<div class="card"><div class="k">${k}</div><div class="v ${cls}">${v}</div></div>`).join('');
 }
@@ -2454,7 +2457,7 @@ function renderClaimTable(rows) {
       <td>${esc(c.event)}</td><td>${esc(c.insured)}${typeTag}</td><td>${esc(c.claimNo)}</td>
       <td class="num">${hasNum(c.reserves) ? usd2(num(c.reserves)) : '–'}</td>
       <td class="num" title="${esc(c.why)}">${usd0(c.biller)}${ovr}${flag}</td>
-      <td class="num">${usd2(c.pay)}</td>
+      <td class="num">${paySet() ? usd2(c.pay) : '–'}</td>
       <td><select class="st ${statusClass(c.status)}" data-status="${c.id}">${statusOpts}</select>${c.asStage ? `<div class="small muted as-only" title="Latest AdStrat report">${esc(c.asStage)}</div>` : ''}</td>
       <td>${prioBadge(c)}</td>
       <td>${inspText(c)} ${apptBadge(c)}</td>
@@ -2464,7 +2467,7 @@ function renderClaimTable(rows) {
       <td class="notes">${esc(c.notes).replace(/\n/g, '<br>')}</td></tr>`;
   }).join('');
   const tot = k => rows.reduce((a, c) => a + (k === 'reserves' ? num(c.reserves) : c[k]), 0);
-  $('#claimsTable tfoot').innerHTML = rows.length ? `<tr><td colspan="3">${rows.length} claim${rows.length === 1 ? '' : 's'} shown</td><td class="num">${usd2(tot('reserves'))}</td><td class="num">${usd0(tot('biller'))}</td><td class="num">${usd2(tot('pay'))}</td><td colspan="7"></td></tr>` : '';
+  $('#claimsTable tfoot').innerHTML = rows.length ? `<tr><td colspan="3">${rows.length} claim${rows.length === 1 ? '' : 's'} shown</td><td class="num">${usd2(tot('reserves'))}</td><td class="num">${usd0(tot('biller'))}</td><td class="num">${paySet() ? usd2(tot('pay')) : '–'}</td><td colspan="7"></td></tr>` : '';
 }
 function renderClaimCards(rows) {
   $('#claimsTable tbody').innerHTML = ''; $('#claimsTable tfoot').innerHTML = '';
@@ -2473,7 +2476,7 @@ function renderClaimCards(rows) {
     const line = c.inspectDate && UNINSPECTED.includes(c.status) ? `📅 ${inspText(c)} ${apptBadge(c)}` : c.fu ? `⏰ ${fuText(c.fu)}` : c.inspectDate ? `Inspected ${fmtDate(c.inspectDate)}` : '';
     return `<div class="ccard ${DONE.includes(c.status) ? 'done' : ''}" data-open="${c.id}">
       <div class="ccard-top"><b>${esc(c.insured)}</b> ${prioBadge(c)}<span class="spacer"></span>${statusPill(c.status)}</div>
-      <div class="small muted">${[c.event, c.claimNo, hasNum(c.reserves) ? usd0(num(c.reserves)) : ''].filter(Boolean).map(esc).join(' · ')} · Pay ${usd0(c.pay)}</div>
+      <div class="small muted">${[c.event, c.claimNo, hasNum(c.reserves) ? usd0(num(c.reserves)) : ''].filter(Boolean).map(esc).join(' · ')}${paySet() ? ' · Pay ' + usd0(c.pay) : ''}</div>
       ${line ? `<div class="small">${line}</div>` : ''}
       <div class="ccard-foot"><span class="small ${dayCls}">${c.days !== null ? `Updated ${c.days}d ago` : ''}</span><span class="spacer"></span>${UNINSPECTED.includes(c.status) ? actionBtns(c, { log: false }) : ''}</div>
     </div>`;
@@ -2510,7 +2513,7 @@ const dlg = $('#dlg'), form = $('#claimForm');
 let editingId = null, activePane = 'activity';
 form.status.innerHTML = STATUSES.map(s => `<option>${s}</option>`).join('');
 function formData() { const o = {}; new FormData(form).forEach((v, k) => o[k] = typeof v === 'string' ? v.trim() : v); return o; }
-function updateCalc() { const c = formData(); const { fee, why } = feeFor(c); $('#cBiller').textContent = usd0(fee); $('#cPay').textContent = usd2(payFor(fee)); $('#cWhy').textContent = why; }
+function updateCalc() { const c = formData(); const { fee, why } = feeFor(c); $('#cBiller').textContent = usd0(fee); $('#cPay').textContent = paySet() ? usd2(payFor(fee)) : 'set your pay formula in Settings'; $('#cWhy').textContent = why; }
 form.addEventListener('input', updateCalc);
 function setPane(p) {
   activePane = p;
@@ -2863,7 +2866,7 @@ $('#textCopy').addEventListener('click', async () => {
 // ---------- settings ----------
 ['sheetFirm', 'sheetAddress'].forEach(id => $('#' + id).addEventListener('input', e => { S()[id] = e.target.value; clearTimeout(renderSettings.t); renderSettings.t = setTimeout(save, 600); }));
 // Version: bump together with CACHE in sw.js on every release.
-const APP_VERSION = 59; window.APP_VERSION = APP_VERSION;
+const APP_VERSION = 60; window.APP_VERSION = APP_VERSION;
 $('#appVersion').textContent = APP_VERSION;
 // Check for update: fetch the newest page past any saved copy (the web host lets devices reuse a page for
 // up to 10 minutes), then reload if it's newer.
@@ -2892,9 +2895,9 @@ function renderSettings() {
   $('#offStart').value = String(s.offer.startIn); $('#offDays').value = s.offer.days; $('#offStep').value = String(s.offer.step);
   $('#tplRows').innerHTML = Object.keys(TEMPLATE_NAMES).map(k => `<label class="f">${esc(TEMPLATE_NAMES[k])}${s.templates[k] !== DEFAULT_TEMPLATES[k] ? ` <a href="#" data-tplreset="${k}" class="small">reset</a>` : ''}<textarea rows="3" data-tpl-edit="${k}">${esc(s.templates[k])}</textarea></label>`).join('');
   $('#stepRows').innerHTML = s.steps.map((st, i) => `<div class="step-row"><input data-step-label="${i}" value="${esc(st.label)}"><select data-step-status="${i}" title="Move the claim to this status when ticked"><option value="">No status change</option>${STATUSES.map(x => `<option ${x === st.status ? 'selected' : ''}>${x}</option>`).join('')}</select><button class="btn icon small" data-step-up="${i}" title="Move up" ${i ? '' : 'disabled'}>↑</button><button class="btn icon small danger" data-step-del="${i}" title="Remove">✕</button></div>`).join('');
-  $('#sA').value = s.pay.a; $('#sB').value = s.pay.b; $('#sC').value = s.pay.c; $('#sD').value = s.pay.d;
+  $('#sA').value = s.pay.a ?? ''; $('#sB').value = s.pay.b ?? ''; $('#sC').value = s.pay.c ?? ''; $('#sD').value = s.pay.d ?? '';
   $('#sSupp').value = s.supplementalFee;
-  $('#payCheck').textContent = `Check: biller $1,650 → ${usd2(payFor(1650))} · biller $10,736 → ${usd2(payFor(10736))}`;
+  $('#payCheck').textContent = !paySet() ? 'Fill in all four numbers from your pay agreement to see your pay on each claim (for example 0.70, 5, 0.75, 0.95). Until then, pay is hidden.' : `Check: biller $1,650 → ${usd2(payFor(1650))} · biller $10,736 → ${usd2(payFor(10736))}`;
   $('#eventRows').innerHTML = s.events.map((e, i) => `<tr><td>${esc(e.name)}</td><td><input type="date" data-evdol="${i}" value="${esc(e.dol)}"></td><td><button class="btn small danger" data-evdel="${i}">Remove</button></td></tr>`).join('');
   const f = s.fees; let prev = 0;
   const rows = [['Erroneous Assignment', 'erroneous'], ['Claim Withdrawn', 'withdrawn'], ['Closed Without Payment (CWOP)', 'cwop']]
@@ -2933,7 +2936,7 @@ $('#stepRows').addEventListener('click', e => {
 });
 $('#addStep').addEventListener('click', () => { const v = $('#newStep').value.trim(); if (!v) return; S().steps.push({ key: 's' + uid().slice(0, 6), label: v }); $('#newStep').value = ''; save(); renderSettings(); });
 $('#resetSteps').addEventListener('click', () => { if (confirm('Reset the checklist to the default steps? Ticks on claims for removed steps are hidden.')) { S().steps = clone(DEFAULT_STEPS); save(); renderSettings(); } });
-['sA', 'sB', 'sC', 'sD'].forEach((id, i) => $('#' + id).addEventListener('change', e => { S().pay['abcd'[i]] = num(e.target.value); save(); renderSettings(); }));
+['sA', 'sB', 'sC', 'sD'].forEach((id, i) => $('#' + id).addEventListener('change', e => { S().pay['abcd'[i]] = hasNum(e.target.value) ? num(e.target.value) : null; save(); renderAll(); renderSettings(); }));
 $('#sSupp').addEventListener('change', e => { S().supplementalFee = num(e.target.value); save(); });
 $('#feeRows').addEventListener('change', e => {
   const t = e.target;
@@ -3041,7 +3044,7 @@ function importRows(text) {
       address: o.address || '', phone: fmtPhone(o.phone || ''), cell: fmtPhone(o.cell || ''), notes: o.notes || '', lat: null, lng: null
     });
     const p = S().pay;
-    const oldFee = hasNum(o.pay) ? (num(o.pay) / (p.c * p.d) + p.b) / p.a : hasNum(o.biller) ? num(o.biller) : null;
+    const oldFee = hasNum(o.pay) && paySet() ? (num(o.pay) / (p.c * p.d) + p.b) / p.a : hasNum(o.biller) ? num(o.biller) : null;
     if (oldFee !== null && Math.abs(payFor(oldFee) - payFor(feeFor(c).fee)) >= 0.01) { c.billerOverride = String(Math.round(oldFee * 100) / 100); overrides++; }
     if (c.event && !S().events.some(x => x.name.toLowerCase() === c.event.toLowerCase())) S().events.push({ name: c.event, dol: '' });
     state.claims.push(c); added++;

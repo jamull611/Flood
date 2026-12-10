@@ -50,6 +50,7 @@ async function page(b, { native = false, ai = true, delStatus = 200 } = {}) {
   check('About has a privacy policy link', (await P.getAttribute('#privacyLink', 'href')) === 'privacy.html');
   const priv = fs.readFileSync(path.join(ENV.ROOT, 'privacy.html'), 'utf8');
   check('privacy page explains deleting the account', /Delete my account/.test(priv));
+  check('privacy page has a support email', /mailto:[^"]+@/.test(priv));
   // 4. store app: no paid-plan wording
   P = await page(b, { native: true, ai: false });
   await P.evaluate(() => window.photos.open('c1')); await P.waitForTimeout(400);
