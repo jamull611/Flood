@@ -1,0 +1,7 @@
+// Cloudflare hosting for claimtrackerapp.com (Workers static assets).
+// Cloudflare runs `bash tools/build-site.sh` (copies ONLY the website files into site/), then `npx wrangler deploy`.
+{
+  "name": "flood",
+  "compatibility_date": "2026-12-01",
+  "assets": { "directory": "./site" }
+}

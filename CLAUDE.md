@@ -20,6 +20,9 @@ secrets (not in code, tests, issues, commits or notes).
 ## Commands
 - Tests: `cd tests && npm install && npx playwright install chromium && node run.js` (all must pass;
   `node run.js sketch` runs files whose names contain "sketch"). Also run on GitHub after every push (Tests workflow).
+- Also served by Cloudflare (Workers static assets) at https://claimtrackerapp.com (move in progress, see project
+  files hosting/): Cloudflare runs `tools/build-site.sh` (copies ONLY site files to `site/`) and `wrangler.jsonc`.
+  Add any new site file to that script.
 - No build step for the web app: push to main and GitHub Pages serves it (devices may keep the old page up to
   ~10 minutes; Settings > About > Check for update).
 - Edge Functions are deployed by hand in the Supabase dashboard (paste the file, Deploy). SQL files in
