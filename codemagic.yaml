@@ -1,0 +1,50 @@
+# Backup builder for the iPad/iPhone app, for when GitHub has no Mac free (see .github/workflows/ios.yml).
+# Same steps as the GitHub workflow: unsigned archive, Apple signs it at upload (cloud signing).
+# Codemagic setup: add this repository, then Team/App settings > Environment variables > group "appstore" with
+# APPSTORE_KEY_ID, APPSTORE_ISSUER_ID and APPSTORE_KEY_P8 (the whole .p8 file, marked Secret). Start it by hand.
+workflows:
+  ios-testflight:
+    name: iPad app to TestFlight
+    instance_type: mac_mini_m2
+    max_build_duration: 60
+    environment:
+      xcode: latest
+      node: 22
+      groups:
+        - appstore
+      vars:
+        TEAM: 2V38BS96MY
+    scripts:
+      - name: Install and prepare the app
+        working_directory: ios-app
+        script: |
+          xcodebuild -version
+          npm install --no-audit --no-fund
+          npx cap sync ios
+      - name: Build and send to TestFlight
+        working_directory: ios-app/ios/App
+        script: |
+          set -o pipefail
+          BUILD=$((1000 + ${BUILD_NUMBER:-0}))
+          KEY="$CM_BUILD_DIR/AuthKey.p8"
+          printf '%s\n' "$APPSTORE_KEY_P8" > "$KEY"
+          AUTH=(-allowProvisioningUpdates -authenticationKeyPath "$KEY" -authenticationKeyID "$APPSTORE_KEY_ID" -authenticationKeyIssuerID "$APPSTORE_ISSUER_ID")
+          xcodebuild -project App.xcodeproj -scheme App -configuration Release \
+            -destination 'generic/platform=iOS' -archivePath "$CM_BUILD_DIR/App.xcarchive" \
+            DEVELOPMENT_TEAM="$TEAM" CODE_SIGNING_ALLOWED=NO CURRENT_PROJECT_VERSION=$BUILD \
+            archive | tail -n 60
+          cat > "$CM_BUILD_DIR/export.plist" <<PLIST
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0"><dict>
+            <key>method</key><string>app-store-connect</string>
+            <key>destination</key><string>upload</string>
+            <key>teamID</key><string>$TEAM</string>
+            <key>signingStyle</key><string>automatic</string>
+            <key>manageAppVersionAndBuildNumber</key><false/>
+          </dict></plist>
+          PLIST
+          xcodebuild -exportArchive -archivePath "$CM_BUILD_DIR/App.xcarchive" \
+            -exportOptionsPlist "$CM_BUILD_DIR/export.plist" -exportPath "$CM_BUILD_DIR/out" "${AUTH[@]}"
+          rm -f "$KEY"
+          echo "Sent build $BUILD to TestFlight."
