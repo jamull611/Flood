@@ -694,7 +694,7 @@ li.stop.drop-empty { border-style: dashed; text-align: center; color: var(--cp-t
           <div class="phone-only" id="asPhone">
             <p class="muted small" style="margin-top:0">On your phone, a bookmark copies your claims list from AdStrat, then <b>⟳ Sync from AdStrat</b> on the Claims tab brings them in. Set the bookmark up once:</p>
             <button class="btn primary" id="asCopyCode" type="button" style="width:100%;margin-bottom:6px">📋 Copy bookmark code</button>
-            <p class="muted small" style="margin:0 0 10px">It's short and always runs the latest version. If tapping the bookmark says it couldn't load, open <a href="https://jamull611.github.io/Flood/bookmark.html" target="_blank" rel="noopener">the full-code page</a> in Chrome and use that code instead. It also has a tiny test bookmark if nothing happens at all.</p>
+            <p class="muted small" style="margin:0 0 10px">It's short and always runs the latest version. If tapping the bookmark says it couldn't load, open <a href="bookmark.html" target="_blank" rel="noopener">the full-code page</a> in Chrome and use that code instead. It also has a tiny test bookmark if nothing happens at all.</p>
             <details class="small" style="margin-bottom:8px"><summary style="cursor:pointer;font-weight:600">iPhone (Safari)</summary>
               <ol style="padding-left:18px;margin:6px 0 0">
                 <li>Tap <b>Copy bookmark code</b> above.</li>
@@ -1441,7 +1441,9 @@ window.access = (() => {
   return { refresh, adstrat: asOk };
 })();
 const hasExt = () => document.documentElement.hasAttribute('data-adstrat-ext');
-const BOOKMARK_JS = 'https://jamull611.github.io/Flood/adstrat-bookmark.js';
+// The site's own address (GitHub Pages or claimtrackerapp.com); the GitHub address when opened as a file.
+const SITE_BASE = /^https?:$/.test(location.protocol) ? new URL('./', location.href).href : 'https://jamull611.github.io/Flood/';
+const BOOKMARK_JS = SITE_BASE + 'adstrat-bookmark.js';
 // Phones can't always read the clipboard directly; this box takes a manual paste instead.
 function showPasteBox() {
   const note = $('#syncNote');
@@ -2866,7 +2868,7 @@ $('#textCopy').addEventListener('click', async () => {
 // ---------- settings ----------
 ['sheetFirm', 'sheetAddress'].forEach(id => $('#' + id).addEventListener('input', e => { S()[id] = e.target.value; clearTimeout(renderSettings.t); renderSettings.t = setTimeout(save, 600); }));
 // Version: bump together with CACHE in sw.js on every release.
-const APP_VERSION = 62; window.APP_VERSION = APP_VERSION;
+const APP_VERSION = 63; window.APP_VERSION = APP_VERSION;
 $('#appVersion').textContent = APP_VERSION;
 // Check for update: fetch the newest page past any saved copy (the web host lets devices reuse a page for
 // up to 10 minutes), then reload if it's newer.
