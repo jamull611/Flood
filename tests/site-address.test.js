@@ -18,4 +18,8 @@ check('page uses its own address for the AdStrat bookmark', /const BOOKMARK_JS =
 check('no other fixed GitHub address in the page', (html.match(/jamull611\.github\.io/g) || []).length === 1);
 const ext = fs.readFileSync(path.join(root, 'claim-tracker-adstrat-extension/manifest.json'), 'utf8');
 check('AdStrat extension accepts both addresses', /claimtrackerapp\.com/.test(ext) && /jamull611\.github\.io/.test(ext));
+for (const app of ['ios-app', 'android-app']) {
+  const cfg = JSON.parse(fs.readFileSync(path.join(root, app, 'capacitor.config.json'), 'utf8'));
+  check(`${app} loads claimtrackerapp.com`, cfg.server.url === 'https://claimtrackerapp.com/adjuster-claim-tracker.html' && cfg.server.allowNavigation.includes('claimtrackerapp.com'), JSON.stringify(cfg.server));
+}
 console.log(`\n${ok} passed, ${bad} failed`); process.exit(bad ? 1 : 0);

@@ -41,7 +41,7 @@ async function pull() {
 // Pages allowed to ask for a sync: the tracker opened as a file, or the installed web app.
 // Keep this in step with "matches" in manifest.json.
 const TRACKER_PAGES = [/^file:\/\//i, /^https:\/\/jamull611\.github\.io\/Flood\//i, /^https:\/\/claimtrackerapp\.com\//i];
-const TRACKER_URL = 'https://jamull611.github.io/Flood/adjuster-claim-tracker.html';
+const TRACKER_URL = 'https://claimtrackerapp.com/adjuster-claim-tracker.html';
 const TRACKER_MATCH = ['https://jamull611.github.io/Flood/*', 'https://claimtrackerapp.com/*', 'file:///*claim-tracker*.html'];
 
 // ---------- automatic sync ----------

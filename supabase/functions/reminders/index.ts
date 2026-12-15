@@ -28,7 +28,7 @@ async function keys(): Promise<{ public_key: string; private_key: string }> {
 
 async function sendDue() {
   const k = await keys();
-  webpush.setVapidDetails('https://jamull611.github.io/Flood/', k.public_key, k.private_key);
+  webpush.setVapidDetails('https://claimtrackerapp.com/', k.public_key, k.private_key);
   const { data: due, error } = await sb.from('reminders')
     .select('id, user_id, claim_id, title, body, url')
     .is('sent_at', null).eq('cancelled', false).lte('fire_at', new Date().toISOString())
