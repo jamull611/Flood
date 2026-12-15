@@ -1122,7 +1122,8 @@ function enrich(c) {
   const fu = followUp(c);
   return Object.assign({}, c, {
     biller: fee, why, pay: payFor(fee), days: DONE.includes(c.status) ? null : daysSince(c.lastUpdate), oldSchedule,
-    fu, nextSort: fu ? fu.at : null, prio: prioRank(c.priority), openRev: (c.revisions || []).filter(r => !r.done).length
+    fu, nextSort: fu ? fu.at : null, prio: prioRank(c.priority), openRev: (c.revisions || []).filter(r => !r.done).length,
+    platesOpen: DONE.includes(c.status) ? 0 : (c.plates || []).filter(x => x.status === 'needed').length
   });
 }
 
@@ -2451,10 +2452,11 @@ function renderClaimTable(rows) {
     const dayCls = c.days === null ? '' : c.days >= 14 ? 'stale-bad' : c.days >= 7 ? 'stale-warn' : '';
     const statusOpts = (STATUSES.includes(c.status) ? STATUSES : [c.status, ...STATUSES]).map(s => `<option ${s === c.status ? 'selected' : ''}>${esc(s)}</option>`).join('');
     const typeTag = c.type && c.type !== 'standard' ? ` <span class="pill">${esc({ supplemental: 'Supp', cwop: 'CWOP', withdrawn: 'Withdrawn', erroneous: 'Erroneous' }[c.type])}</span>` : '';
+    const mms = c.platesOpen ? ` <span class="pill bad" title="Data plate photos still needed">🔌 ${c.platesOpen} MMS</span>` : '';
     const flag = c.oldSchedule ? ' <span class="flag" title="Date of loss is before 10/1/2023 – the 2023 schedule may not apply. Use a biller override.">⚠</span>' : '';
     const ovr = hasNum(c.billerOverride) ? ' <span class="muted small" title="Biller override">*</span>' : '';
     return `<tr data-open="${c.id}" class="${DONE.includes(c.status) ? 'done' : ''}">
-      <td>${esc(c.event)}</td><td>${esc(c.insured)}${typeTag}</td><td>${esc(c.claimNo)}</td>
+      <td>${esc(c.event)}</td><td>${esc(c.insured)}${typeTag}${mms}</td><td>${esc(c.claimNo)}</td>
       <td class="num">${hasNum(c.reserves) ? usd2(num(c.reserves)) : '–'}</td>
       <td class="num" title="${esc(c.why)}">${usd0(c.biller)}${ovr}${flag}</td>
       <td class="num">${paySet() ? usd2(c.pay) : '–'}</td>
@@ -2475,7 +2477,7 @@ function renderClaimCards(rows) {
     const dayCls = c.days === null ? '' : c.days >= 14 ? 'stale-bad' : c.days >= 7 ? 'stale-warn' : 'muted';
     const line = c.inspectDate && UNINSPECTED.includes(c.status) ? `📅 ${inspText(c)} ${apptBadge(c)}` : c.fu ? `⏰ ${fuText(c.fu)}` : c.inspectDate ? `Inspected ${fmtDate(c.inspectDate)}` : '';
     return `<div class="ccard ${DONE.includes(c.status) ? 'done' : ''}" data-open="${c.id}">
-      <div class="ccard-top"><b>${esc(c.insured)}</b> ${prioBadge(c)}<span class="spacer"></span>${statusPill(c.status)}</div>
+      <div class="ccard-top"><b>${esc(c.insured)}</b> ${prioBadge(c)}${c.platesOpen ? ` <span class="pill bad" title="Data plate photos still needed">🔌 ${c.platesOpen} MMS</span>` : ''}<span class="spacer"></span>${statusPill(c.status)}</div>
       <div class="small muted">${[c.event, c.claimNo, hasNum(c.reserves) ? usd0(num(c.reserves)) : ''].filter(Boolean).map(esc).join(' · ')}${paySet() ? ' · Pay ' + usd0(c.pay) : ''}</div>
       ${line ? `<div class="small">${line}</div>` : ''}
       <div class="ccard-foot"><span class="small ${dayCls}">${c.days !== null ? `Updated ${c.days}d ago` : ''}</span><span class="spacer"></span>${UNINSPECTED.includes(c.status) ? actionBtns(c, { log: false }) : ''}</div>
@@ -2657,6 +2659,9 @@ function renderReport(c) {
     <div class="box" style="margin-bottom:12px"><div class="row" style="margin:0;justify-content:space-between">
       <span><b>📦 Contents</b> <span class="muted small">${nCt ? nCt + ' line' + (nCt === 1 ? '' : 's') : 'Contents list, from the scan or by hand'}</span></span>
       <button type="button" class="btn small" data-contents-open>${nCt ? 'Open contents' : 'Contents'}</button></div></div>
+    ${window.plates ? (() => { const n = window.plates.sync(c), need = n.filter(x => x.status === 'needed').length, done = n.filter(x => x.status === 'done').length; return `<div class="box" style="margin-bottom:12px"><div class="row" style="margin:0;justify-content:space-between">
+      <span><b>🔌 Data plates</b> <span class="small ${need ? 'stale-bad' : 'muted'}">${need ? esc(window.plates.summary(c)) : done ? `✓ All ${done} done` : 'Make / model / serial checklist'}</span></span>
+      <button type="button" class="btn small" data-plates-open>${n.length ? 'Open checklist' : 'Checklist'}</button></div></div>`; })() : ''}
     <h4>Report progress <span class="count">${done}/${steps.length}</span></h4>
     <div class="progress"><div style="width:${steps.length ? done / steps.length * 100 : 0}%"></div></div>
     <ul class="checklist">${steps.map(s => `<li><label><input type="checkbox" data-step="${esc(s.key)}" ${prog[s.key] ? 'checked' : ''}> ${esc(s.label)}</label>${prog[s.key] ? `<span class="muted small">${fmtDate(prog[s.key])}</span>` : s.status ? `<span class="muted small">→ ${esc(s.status)}</span>` : ''}</li>`).join('')}</ul>
@@ -2666,7 +2671,7 @@ function renderReport(c) {
     <form class="row" id="revForm"><input id="revText" placeholder="e.g. Add photo of water line in garage" style="flex:1;min-width:0"><button class="btn" type="submit">Add</button></form>
     ${c.status === 'Revision Request' && revs.length && !open ? '<div class="box"><div class="box-title">All revision items are fixed.</div><button type="button" class="btn small primary" id="revDone">Mark Final (resubmitted)</button></div>' : ''}`;
 }
-$('#pane-report').addEventListener('click', e => { if (e.target.closest('[data-photos-open]') && window.photos) window.photos.open(editingId); if (e.target.closest('[data-sketch-open]') && window.sketch) window.sketch.open(editingId); if (e.target.closest('[data-contents-open]') && window.contents) window.contents.open(editingId); });
+$('#pane-report').addEventListener('click', e => { if (e.target.closest('[data-photos-open]') && window.photos) window.photos.open(editingId); if (e.target.closest('[data-sketch-open]') && window.sketch) window.sketch.open(editingId); if (e.target.closest('[data-contents-open]') && window.contents) window.contents.open(editingId); if (e.target.closest('[data-plates-open]') && window.plates) window.plates.open(editingId); });
 $('#pane-report').addEventListener('change', e => {
   const c = claimById(editingId); if (!c) return;
   const k = e.target.dataset.step, r = e.target.dataset.rev;
@@ -2866,7 +2871,7 @@ $('#textCopy').addEventListener('click', async () => {
 // ---------- settings ----------
 ['sheetFirm', 'sheetAddress'].forEach(id => $('#' + id).addEventListener('input', e => { S()[id] = e.target.value; clearTimeout(renderSettings.t); renderSettings.t = setTimeout(save, 600); }));
 // Version: bump together with CACHE in sw.js on every release.
-const APP_VERSION = 62; window.APP_VERSION = APP_VERSION;
+const APP_VERSION = 63; window.APP_VERSION = APP_VERSION;
 $('#appVersion').textContent = APP_VERSION;
 // Check for update: fetch the newest page past any saved copy (the web host lets devices reuse a page for
 // up to 10 minutes), then reload if it's newer.
@@ -4359,6 +4364,78 @@ window.photoRules = (() => {
 })();
 </script>
 <script>
+// ===== plateRules.js =====
+// Data plate (make / model / serial, "MMS") checklist rules. Flood-damaged appliances and equipment each need a
+// photo of their data plate. Equipment is found for free from the iPad LiDAR scan (the scanner names fridges,
+// ranges, ovens, dishwashers and washer/dryers) and from the words in photo labels (tapped, AI or imported
+// captions); a data plate photo checks its equipment off. Plain functions, so the tests check them directly.
+'use strict';
+window.plateRules = (() => {
+  const TYPES = [['fridge', 'Refrigerator'], ['freezer', 'Freezer'], ['range', 'Range / oven'], ['microwave', 'Microwave'], ['dishwasher', 'Dishwasher'],
+    ['washer', 'Washer'], ['dryer', 'Dryer'], ['waterheater', 'Water heater'], ['ac', 'AC unit (outside)'], ['airhandler', 'Air handler / furnace']];
+  const NAME = Object.fromEntries(TYPES);
+  // The scanner's object names (Apple RoomPlan) that have a data plate.
+  const SCAN = { refrigerator: ['fridge'], stove: ['range'], oven: ['range'], dishwasher: ['dishwasher'], washerDryer: ['washer', 'dryer'] };
+  const MATCH = [
+    ['microwave', /micro-?wave/], ['dishwasher', /dishwasher/], ['fridge', /refrigerator|\bfridge/], ['freezer', /freezer/],
+    ['range', /\b(range|stove|oven|cook ?top)s?\b/], ['washer', /\bwashers?\b|washing machine|\bw\/d\b/], ['dryer', /\bdryers?\b|\bw\/d\b/],
+    ['waterheater', /water heater|hot water (tank|heater)|tankless/], ['ac', /condenser|condensing unit|\ba\/?c unit|air condition|heat pump/],
+    ['airhandler', /air handler|furnace|evaporator coil/]];
+  // Equipment named in a piece of text ("Kitchen - Refrigerator Data Plate" -> ['fridge']).
+  function typesIn(text) {
+    const t = ' ' + String(text || '').toLowerCase()
+      .replace(/microwave ovens?/g, 'microwave').replace(/dish ?washers?/g, 'dishwasher').replace(/range hoods?/g, 'hood')
+      .replace(/(refrigerator|fridge)\s*[\/&-]?\s*(and\s+)?freezer/g, 'refrigerator').replace(/washer\s*(\/|and|&)\s*dryer/g, 'washer dryer') + ' ';
+    return MATCH.filter(([, re]) => re.test(t)).map(([k]) => k);
+  }
+  const PLATE = /data ?plates?|serial|rating plate|name ?plate|\bmms\b|model (no|number|#)/i;
+  const NOT_SHOWN = /no damage shown|damage not shown|outside the verified|not flooded|above the water line|no coverage/i;
+  // What a photo label says about equipment: [{ type, level, room, plate, photo }]
+  function fromLabel(key, l) {
+    if (!l || l.skip) return [];
+    const text = [l.title, l.caption].join(' ');
+    const plate = l.grp === 'plate' || PLATE.test(text);
+    if (!plate && NOT_SHOWN.test(text)) return [];
+    return typesIn(text).map(type => ({ type, level: l.level || '', room: l.room || '', plate, photo: key }));
+  }
+  const norm = s => String(s || '').trim().toLowerCase();
+  const sameRoom = (a, b) => norm(a.room) === norm(b.room) && (!a.level || !b.level || norm(a.level) === norm(b.level));
+  const id = () => 'm' + Math.random().toString(36).slice(2, 9);
+  // Bring the claim's checklist up to date. list: claim.plates. scan: [{ key, type, level, room }] from the sketch.
+  // labels: claim.photoLabels. notFlooded(level, room): true when Claim setup marks that room "not flooded".
+  // Items you cleared, ticked or added stay as they are. Returns true if anything changed.
+  function sync(list, { scan = [], labels = {}, notFlooded = () => false } = {}) {
+    const before = JSON.stringify(list);
+    const seen = Object.entries(labels).flatMap(([k, l]) => fromLabel(k, l));
+    const plates = seen.filter(s => s.plate), sightings = seen.filter(s => !s.plate);
+    const add = (x, source) => { const it = { id: id(), type: x.type, level: x.level || '', room: x.room || '', source, status: 'needed', ...x.extra }; if (notFlooded(it.level, it.room)) { it.status = 'na'; it.why = 'room marked not flooded'; } list.push(it); return it; };
+    // 1. from the scan: one item per kind per scanned room; scan items whose room or object is gone are dropped (unless you worked on them)
+    const keys = new Set(scan.map(s => s.key));
+    for (let i = list.length - 1; i >= 0; i--) { const x = list[i]; if (x.source === 'scan' && !keys.has(x.key) && x.status === 'needed' && !x.photo) list.splice(i, 1); }
+    for (const s of scan) {
+      const have = list.find(x => x.key === s.key);
+      if (have) { if (!have.roomEdited) { have.room = s.room; have.level = s.level; } continue; }
+      if (list.some(x => x.type === s.type && sameRoom(x, s))) continue;
+      add({ ...s, extra: { key: s.key } }, 'scan');
+    }
+    // 2. a data plate photo that went away (or was relabeled) un-ticks its item
+    for (const x of list) if (x.photo && !plates.some(p => p.photo === x.photo && p.type === x.type)) { delete x.photo; if (x.status === 'done' && !x.manual) x.status = 'needed'; }
+    // 3. equipment seen in photos
+    for (const s of sightings) if (!list.some(x => x.type === s.type && (sameRoom(x, s) || !norm(x.room) || !norm(s.room)))) add({ ...s, extra: { seen: s.photo } }, 'photo');
+    // 4. data plate photos tick their equipment off: same room first, then one with no room, then the only one still needed
+    for (const p of plates) {
+      if (list.some(x => x.photo === p.photo && x.type === p.type)) continue;
+      const open = list.filter(x => x.type === p.type && !x.photo);
+      const x = open.find(x => sameRoom(x, p)) || open.find(x => !norm(x.room) || !norm(p.room)) || (open.filter(x => x.status === 'needed').length === 1 ? open.find(x => x.status === 'needed') : null);
+      if (x) { x.photo = p.photo; x.status = 'done'; if (!norm(x.room)) { x.room = p.room; x.level = p.level; } }
+      else { const n = add(p, 'photo'); n.photo = p.photo; n.status = 'done'; delete n.why; }
+    }
+    return JSON.stringify(list) !== before;
+  }
+  return { TYPES, NAME, SCAN, typesIn, fromLabel, sync };
+})();
+</script>
+<script>
 // ===== photos.js =====
 // Photo labeling: pick a claim's inspection photos, have Claude label them (report section, room,
 // caption), review and reorder, then download them renamed in report order (.zip) or as a photo
@@ -4423,6 +4500,7 @@ window.photoRules = (() => {
       <textarea id="phRooms" rows="3" style="width:100%;box-sizing:border-box;margin-top:6px" placeholder="One level per line, e.g.&#10;Basement: Basement, Bathroom&#10;Main Level: Living Room, Kitchen, Front Bedroom, Middle Bedroom, Rear Bedroom, Bathroom, Hallway, Hallway Closet, Rear Foyer, Stairs, Garage"></textarea>
     </details>
     <div class="small" id="phStatus" style="margin:4px 0 10px"></div>
+    <div class="small stale-bad" id="phPlates" style="margin:0 0 10px" hidden></div>
     <div id="phList"></div>
     <datalist id="phLevels"><option>Exterior</option><option>Main Level</option><option>Basement</option><option>Upper Level</option><option>Crawlspace</option><option>Attic</option></datalist>
   </div>
@@ -4431,6 +4509,7 @@ window.photoRules = (() => {
   const status = html => { $('#phStatus').innerHTML = html; };
   // Photos stay in memory while you keep working on the same claim; opening another claim starts fresh.
   $('#phClose').addEventListener('click', () => pdlg.close());
+  $('#phPlates').addEventListener('click', e => { if (e.target.closest('#phPlatesOpen') && window.plates) window.plates.open(claimId); });
   $('#phGoogle').addEventListener('click', () => pickFromGoogle());
   $('#phClear').addEventListener('click', () => clearDevice());
   $('#phRooms').addEventListener('input', e => { const c = claim(); if (!c) return; c.sketchRooms = e.target.value; roomsNote(); clearTimeout(open.r); open.r = setTimeout(save, 600); });
@@ -4744,6 +4823,8 @@ window.photoRules = (() => {
     $('#phLabel').disabled = busy || !unl;
     $('#phLabel').classList.toggle('muted', aiAccess === false);
     $('#phLabel').textContent = aiAccess === false ? offLabel() : busy ? '✨ Labeling…' : unl ? `✨ Label ${unl} with AI` : '✨ All labeled';
+    const pl = window.plates ? window.plates.summary(claim()) : '';
+    $('#phPlates').hidden = !pl; $('#phPlates').innerHTML = pl ? `🔌 ${esc(pl)}. <button type="button" class="btn small" id="phPlatesOpen">Checklist</button>` : '';
     $('#phTap').disabled = $('#phCheck').disabled = $('#phZip').disabled = $('#phPdf').disabled = $('#phSort').disabled = $('#phClear').disabled = $('#phTidy').disabled = $('#phExportChat').disabled = busy || !items.length;
   }
   $('#phList').addEventListener('input', e => {
@@ -5077,6 +5158,8 @@ window.photoRules = (() => {
     if (has(l => l.grp === 'garage')) { const g = R.SIDES.filter(s => !has(l => l.room === `${s} Detached Garage`)); if (g.length) add(null, `Missing detached garage sides: ${g.join(', ')}.`); }
     for (const [zk, z] of Object.entries(pr.zones)) if (z.s === 'in' && z.d && has(l => zoneKey(l.level, l.room) === zk) && !has(l => zoneKey(l.level, l.room) === zk && l.section === 'interior' && new RegExp(`\\b${z.d} in\\.`).test(l.caption)))
       add(null, `No photo of ${zk.split('/')[1]} states its ${z.d} in. water level.`);
+    const pl = window.plates ? window.plates.summary(claim()) : '';
+    if (pl) add(null, pl.charAt(0).toUpperCase() + pl.slice(1) + ' (🔌 checklist).');
     return out;
   }
   const cap = s => s.charAt(0).toUpperCase() + s.slice(1).toLowerCase();
@@ -6342,6 +6425,7 @@ window.photoRules = (() => {
     c.contents = list.filter(x => !x.key || want[x.key] || x.edited);
     for (const x of c.contents) if (x.key && want[x.key]) { const w = want[x.key]; x.below = w.below; x.room = x.edited ? x.room : w.room; x.level = w.level; if (!x.qtyEdited) x.qty = w.qty; }
     for (const [k, w] of Object.entries(want)) if (!c.contents.some(x => x.key === k)) c.contents.push({ id: 'i' + Math.random().toString(36).slice(2, 9), key: k, source: 'scan', room: w.room, level: w.level, item: w.item, qty: w.qty, coverage: w.cov, damaged: null, below: w.below, notes: '' });
+    if (window.plates) window.plates.sync(c);   // appliances the scan found go on the data plate checklist
     return c.contents;
   }
 
@@ -6516,6 +6600,128 @@ window.photoRules = (() => {
 
   window.contents = { open: openContents, count: c => ((c && c.contents) || []).length };
   window.sketch = { open, syncContents, ITEM, geom, count: c => ((c && c.sketch && c.sketch.rooms) || []).length, metrics, layout, roomListText };
+})();
+</script>
+<script>
+// ---------- Data plates checklist (claim.plates): make / model / serial photo for each flood-damaged appliance ----------
+'use strict';
+(() => {
+  const PR = window.plateRules, IN = 0.0254;
+  let claimId = null;
+  const claim = () => claimById(claimId);
+  const nameOf = x => PR.NAME[x.type] || x.type;
+  const where = x => [x.room, x.level && x.level !== 'Main Level' ? x.level : ''].filter(Boolean).join(', ');
+  // Equipment the LiDAR scan found, one entry per kind per room.
+  function scanList(c) {
+    const out = [], rs = (c.sketch && c.sketch.rooms) || [];
+    for (const r of rs) {
+      const g = window.sketch ? window.sketch.geom(r) : r, kinds = new Set();
+      for (const o of (g && g.objects) || []) for (const t of PR.SCAN[o.type] || []) kinds.add(t);
+      for (const t of kinds) out.push({ key: 'scan:' + r.id + ':' + t, type: t, level: r.level || 'Main Level', room: r.name || 'Room' });
+    }
+    return out;
+  }
+  // Refresh the claim's list from its scan and photo labels; saves when something changed. Returns the list.
+  function sync(c) {
+    if (!c) return [];
+    const list = Array.isArray(c.plates) ? c.plates : [];
+    const zones = (c.photoRules && c.photoRules.zones) || {};
+    const notFlooded = (lv, rm) => (zones[(String(lv || 'Main Level').trim() + '/' + String(rm || '').trim()).toLowerCase()] || {}).s === 'out';
+    if (PR.sync(list, { scan: scanList(c), labels: c.photoLabels || {}, notFlooded })) { c.plates = list; save(); }
+    return list;
+  }
+  const needed = c => sync(c).filter(x => x.status === 'needed');
+  // One line for other screens: "2 data plates still needed: Refrigerator (Kitchen), Water heater"
+  function summary(c) {
+    const n = needed(c);
+    return n.length ? `${n.length} data plate${n.length === 1 ? '' : 's'} still needed: ${n.map(x => nameOf(x) + (where(x) ? ` (${where(x)})` : '')).join(', ')}` : '';
+  }
+
+  document.body.insertAdjacentHTML('beforeend', `
+<dialog id="platesDlg" class="sheet">
+  <div class="dlg-head"><div class="dlg-title"><div>🔌 Data plates (make / model / serial)</div><div class="muted small" id="plWho"></div></div><button type="button" class="btn icon" id="plClose" aria-label="Close">✕</button></div>
+  <div class="dlg-pane">
+    <p class="small muted" style="margin-top:0">Every flood-damaged appliance needs a photo of its data plate. Equipment is added for you from the LiDAR scan and from your photo labels, and a data plate photo checks it off. Clear anything that wasn't damaged.</p>
+    <div class="small" id="plStatus" style="margin:4px 0 8px"></div>
+    <div id="plBody"></div>
+    <div class="tp-step" style="margin-top:12px">Add equipment</div>
+    <div class="chips" id="plAdd">${PR.TYPES.map(([k, n]) => `<button type="button" class="chip" data-add="${k}">＋ ${n}</button>`).join('')}</div>
+    <input type="file" id="plSnap" accept="image/*" capture="environment" hidden>
+  </div>
+</dialog>`);
+  document.head.insertAdjacentHTML('beforeend', `<style>
+#platesDlg .pl-row { display:flex; flex-wrap:wrap; align-items:center; gap:6px; padding:8px 0; border-bottom:1px solid var(--cp-border); }
+#platesDlg .pl-name { flex:1 1 180px; min-width:0; }
+#platesDlg .pl-row input[data-pf=room] { width:130px; }
+#platesDlg .pl-need .pl-name b::before { content:'⚠ '; color:var(--cp-danger); }
+#platesDlg .pl-done .pl-name b::before { content:'✓ '; color:var(--cp-success); }
+#platesDlg .pl-na { opacity:.6; }
+</style>`);
+  const dlg = $('#platesDlg');
+  const status = h => { $('#plStatus').innerHTML = h; };
+  $('#plClose').addEventListener('click', () => dlg.close());
+  function render() {
+    const c = claim(); if (!c) return;
+    const list = sync(c), n = list.filter(x => x.status === 'needed').length, d = list.filter(x => x.status === 'done').length;
+    const L = c.photoLabels || {};
+    const src = x => x.photo ? `photo: ${(L[x.photo] && L[x.photo].title) || 'data plate'}` : x.status === 'done' ? 'ticked by hand' : x.why ? x.why : x.source === 'scan' ? 'from the scan' : x.source === 'photo' ? 'seen in a photo' : 'added';
+    const row = x => `<div class="pl-row pl-${x.status === 'needed' ? 'need' : x.status}" data-pid="${esc(x.id)}">
+      <div class="pl-name"><b>${esc(nameOf(x))}</b> <span class="muted small">${esc(src(x))}</span></div>
+      <input type="text" data-pf="room" value="${esc(x.room || '')}" placeholder="Room" aria-label="Room">
+      ${x.status === 'needed' ? `<button type="button" class="btn small primary" data-pa="snap">📷 Snap plate</button><button type="button" class="btn small" data-pa="done">✓ Got it</button><button type="button" class="btn small" data-pa="na">Not damaged</button>`
+        : `<button type="button" class="btn small" data-pa="reopen">↺ Still needed</button>`}
+      ${x.source === 'manual' ? '<button type="button" class="btn icon small" data-pa="del" title="Remove" aria-label="Remove">✕</button>' : ''}</div>`;
+    const order = ['needed', 'done', 'na'];
+    const rows = [...list].sort((a, b) => order.indexOf(a.status) - order.indexOf(b.status) || String(a.room).localeCompare(String(b.room)));
+    $('#plBody').innerHTML = rows.length ? rows.map(row).join('') : '<p class="muted">Nothing yet. Scan rooms on the iPad, label your photos, or add equipment below.</p>';
+    if (!$('#plStatus').dataset.keep) status(list.length ? (n ? `<b class="stale-bad">${n} still needed</b> · ${d} done` : `<b>✓ All ${d} data plate${d === 1 ? '' : 's'} done.</b>`) : '');
+    delete $('#plStatus').dataset.keep;
+  }
+  let snapFor = null;
+  $('#plBody').addEventListener('click', e => {
+    const b = e.target.closest('[data-pa]'), r = e.target.closest('[data-pid]'); if (!b || !r) return;
+    const c = claim(), x = (c.plates || []).find(y => y.id === r.dataset.pid); if (!x) return;
+    const a = b.dataset.pa;
+    if (a === 'snap') { snapFor = x.id; $('#plSnap').value = ''; $('#plSnap').click(); return; }
+    if (a === 'done') { x.status = 'done'; x.manual = true; }
+    if (a === 'na') { x.status = 'na'; x.why = 'not damaged'; }
+    if (a === 'reopen') { x.status = 'needed'; delete x.manual; delete x.why; }
+    if (a === 'del') c.plates = c.plates.filter(y => y !== x);
+    save(); render(); refresh();
+  });
+  $('#plBody').addEventListener('change', e => {
+    const r = e.target.closest('[data-pid]'); if (!r || e.target.dataset.pf !== 'room') return;
+    const x = (claim().plates || []).find(y => y.id === r.dataset.pid); if (!x) return;
+    x.room = e.target.value.trim(); x.roomEdited = true; save(); render();
+  });
+  $('#plAdd').addEventListener('click', e => {
+    const b = e.target.closest('[data-add]'); if (!b) return;
+    const c = claim(); c.plates = sync(c);
+    c.plates.push({ id: 'm' + Math.random().toString(36).slice(2, 9), type: b.dataset.add, level: 'Main Level', room: '', source: 'manual', status: 'needed' });
+    save(); render(); refresh();
+    const inp = $(`#plBody [data-pid="${c.plates[c.plates.length - 1].id}"] [data-pf="room"]`); if (inp) inp.focus();
+  });
+  // Snap the plate: the photo goes into the claim's Photos, labeled as this equipment's data plate, and is linked to it.
+  $('#plSnap').addEventListener('change', async e => {
+    const f = e.target.files && e.target.files[0], c = claim(), x = c && (c.plates || []).find(y => y.id === snapFor); if (!f || !x) return;
+    const pick = { kind: 'plate', equip: nameOf(x).replace(/ \(.*\)$/, '').replace(' / ', ' or '), level: x.level || 'Main Level', room: x.room };
+    const out = window.photoRules.build(pick);
+    const label = { section: out.section, level: out.level, room: x.room ? out.room : '', overview: false, title: out.title, caption: out.caption, grp: 'plate', rule: pick };
+    status('Adding the photo…'); $('#plStatus').dataset.keep = '1';
+    try {
+      await window.photos.importFor(claimId, [f], () => label);
+      x.photo = `${f.name}|${f.size}|${f.lastModified}`; x.status = 'done'; delete x.manual;
+      save(); status(`✓ ${esc(nameOf(x))} data plate added to Photos. Type the make, model and serial there with 🏷 Label by tapping if you want them in the caption.`);
+    } catch (err) { status(`<span class="stale-warn">${esc((err && err.message) || String(err))}</span>`); }
+    $('#plStatus').dataset.keep = '1'; render(); refresh();
+  });
+  const refresh = () => { if (typeof renderReport === 'function' && editingId === claimId && $('#pane-report')) try { renderReport(claim()); } catch { } };
+  function open(id) {
+    claimId = id; const c = claim(); if (!c) return;
+    $('#plWho').textContent = [c.insured, c.claimNo && '#' + c.claimNo].filter(Boolean).join(' · ');
+    status(''); render(); if (!dlg.open) dlg.showModal();
+  }
+  window.plates = { open, sync, summary, needed: c => needed(c).length };
 })();
 </script>
 <script>
