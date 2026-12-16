@@ -2,6 +2,7 @@
 # Same steps as the GitHub workflow: unsigned archive, Apple signs it at upload (cloud signing).
 # Codemagic setup: add this repository, then Team/App settings > Environment variables > group "appstore" with
 # APPSTORE_KEY_ID, APPSTORE_ISSUER_ID and APPSTORE_KEY_P8 (the whole .p8 file, marked Secret). Start it by hand.
+# Codemagic doesn't stop a script at the first failing command, so every script starts with `set -euo pipefail`.
 workflows:
   ios-testflight:
     name: iPad app to TestFlight
@@ -18,13 +19,14 @@ workflows:
       - name: Install and prepare the app
         working_directory: ios-app
         script: |
+          set -euo pipefail
           xcodebuild -version
           npm install --no-audit --no-fund
           npx cap sync ios
       - name: Build and send to TestFlight
         working_directory: ios-app/ios/App
         script: |
-          set -o pipefail
+          set -euo pipefail
           BUILD=$((1000 + ${BUILD_NUMBER:-0}))
           KEY="$CM_BUILD_DIR/AuthKey.p8"
           printf '%s\n' "$APPSTORE_KEY_P8" > "$KEY"
