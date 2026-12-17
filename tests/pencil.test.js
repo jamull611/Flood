@@ -15,5 +15,10 @@ let ok = 0, bad = 0; const check = (n, c, x = '') => { c ? ok++ : bad++; console
   // 3) pen pointerup with no click -> clicked
   await P.evaluate(() => document.getElementById('tb').dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerType: 'pen' }))); await P.waitForTimeout(500);
   check('Pencil tap without a click gets clicked', await P.evaluate(() => window.__n) === 3);
+  // 4) Pencil tap on an SVG shape (no click() method in some WebViews) -> still clicked, no error
+  await P.evaluate(() => { window.__s = 0; const sv = document.createElementNS('http://www.w3.org/2000/svg', 'svg'); sv.style.cssText = 'position:fixed;left:200px;top:300px;width:80px;height:40px;z-index:99999'; const r = document.createElementNS('http://www.w3.org/2000/svg', 'rect'); r.setAttribute('width', 80); r.setAttribute('height', 40); r.id = 'sr'; r.addEventListener('click', () => window.__s++); sv.appendChild(r); document.body.appendChild(sv); r.click = undefined; Object.defineProperty(r, 'click', { value: undefined }); });
+  const errs = []; P.on('pageerror', e => errs.push(e.message));
+  await P.waitForTimeout(700); await P.evaluate(() => window.__penTap(240, 320)); await P.waitForTimeout(500);
+  check('Pencil tap on an element without click() still clicks it', await P.evaluate(() => window.__s) === 1 && !errs.length, errs.join());
   console.log(`\n${ok} passed, ${bad} failed`); await b.close(); process.exit(0);
 })().catch(e => { console.error(e); process.exit(1); });
