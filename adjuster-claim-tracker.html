@@ -2873,7 +2873,7 @@ $('#textCopy').addEventListener('click', async () => {
 // ---------- settings ----------
 ['sheetFirm', 'sheetAddress'].forEach(id => $('#' + id).addEventListener('input', e => { S()[id] = e.target.value; clearTimeout(renderSettings.t); renderSettings.t = setTimeout(save, 600); }));
 // Version: bump together with CACHE in sw.js on every release.
-const APP_VERSION = 64; window.APP_VERSION = APP_VERSION;
+const APP_VERSION = 65; window.APP_VERSION = APP_VERSION;
 $('#appVersion').textContent = APP_VERSION;
 // Check for update: fetch the newest page past any saved copy (the web host lets devices reuse a page for
 // up to 10 minutes), then reload if it's newer.
@@ -6904,7 +6904,10 @@ window.plateRules = (() => {
     if (!el) return;
     const field = el.closest('input, textarea, select, [contenteditable]');
     if (field) { field.focus(); if (field.type === 'checkbox' || field.type === 'radio') field.click(); return; }
-    (el.closest('button, a, label, summary, [data-tag], [data-room], [role=button]') || el).click();
+    const tgt = el.closest('button, a, label, summary, [data-tag], [data-room], [role=button]') || el;
+    // SVG shapes (and some WebViews' other non-HTML elements) have no click(); send a click event instead.
+    if (typeof tgt.click === 'function') tgt.click();
+    else tgt.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
   };
   document.addEventListener('pointerup', e => {
     if (e.pointerType !== 'pen') return;
